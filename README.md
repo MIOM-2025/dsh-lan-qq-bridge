@@ -52,7 +52,7 @@
 - 设置页组件用 React 测试渲染器渲染检查通过（网关已连接/最近消息/最近回复等状态均显示）。
 - QQ token 接口 `api.bot.qq.com` 与 `bots.qq.com` 均可访问，错误响应（HTTP 200 + `code`）能被识别。
 
-**0.2.0-rc.2**：已比对官方 `@deepseek-ai/dsh-*@0.2.0-rc.2` 包中上述 API 的签名与调用方式，插件只使用两版共有接口；未在 0.2.0-rc.2 的实机上运行。
+**0.2.0-rc.2**：已在独立 `DSH_HOME` 的 DSH 0.2.0-rc.2 临时实例上实机启动验证：插件加载、设置页“局域网访问”入口、`/dsh-lan/state`、`/dsh-lan/public` 以及公网隧道启动（Cloudflare 429 时自动回退 localhost.run）均可用；页面无脚本错误。
 
 **未验证**：真实 QQ 机器人的 WebSocket 登录、事件接收与被动回复（需要真实 AppID/AppSecret 及已开通事件订阅）。
 

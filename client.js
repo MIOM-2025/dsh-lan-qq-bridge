@@ -188,7 +188,7 @@ window.__ModuleLoader__.load({
             h('button', { style: btnPrimary, onClick: () => doCopy(pub.url, '已复制公网链接') }, '复制公网链接'),
             h('button', { style: btn, onClick: () => doCopy(pub.token, '已复制公网 Token') }, '复制公网 Token'))) : null,
         h('div', { style: { color: C.secondary, fontSize: 11.5 } },
-          `公网代理：127.0.0.1:${pub.port || '—'} · 认证：${pub.requireAuth ? '用户名密码 + Token' : '仅 Token'} · cloudflared 随插件提供`),
+          `公网代理：127.0.0.1:${pub.port || '—'} · 隧道：${pub.provider || '—'} · 认证：${pub.requireAuth ? '用户名密码 + Token' : '仅 Token'} · cloudflared 随插件提供`),
         h('div', { style: row },
           h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { enabled: pubEnabled, requireAuth: pubRequireAuth, username: pubUser, password: pubPassword || undefined }, '保存公网设置') }, busy === '保存公网设置' ? '保存中…' : (pubEnabled ? '保存并启动公网' : '保存公网设置')),
           h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { resetToken: true }, '重置公网 Token') }, '重置公网 Token'),
