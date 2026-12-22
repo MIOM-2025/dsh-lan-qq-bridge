@@ -513,7 +513,10 @@ export function apply(ctx) {
 
   // ---------- LAN reverse proxy ----------
   function createProxy({ token, publicMode = false, requireAuth = false }) {
-    const targetHost = String(webServer.host || '127.0.0.1') === 'localhost' ? '127.0.0.1' : String(webServer.host || '127.0.0.1');
+    const webHost = String(webServer.host || '127.0.0.1');
+    // DSH 的 Host 围栏不接受 0.0.0.0：上游连接和 Host 头都改用回环地址，
+    // 否则页面（index）能打开，但 API/WebSocket 会被拒，页面一直停在 Reconnecting。
+    const targetHost = (webHost === 'localhost' || webHost === '0.0.0.0' || webHost === '::' || webHost === '[::]') ? '127.0.0.1' : webHost;
     const targetPort = Number(webServer.port);
     const secure = webServer.protocol === 'https:' || webServer.tls !== undefined && webServer.tls !== null;
     const authority = `${hostForUrl(targetHost)}:${targetPort}`;
