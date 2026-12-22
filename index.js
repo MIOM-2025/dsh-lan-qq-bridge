@@ -1,0 +1,1008 @@
+/**
+ * dsh-lan-qq-bridge — LAN entry for the DSH Web UI + QQ official-bot auto reply.
+ *
+ * Host responsibilities:
+ *   1. A small reverse proxy bound to the phone's LAN IPv4 address, forwarding to
+ *      DSH's own loopback listener. DSH's signed browser cookie stays the real
+ *      credential; the plugin token only gates the initial `/?token=` hand-off.
+ *   2. JSON routes on DSH's web server (`/dsh-lan/*`) for the settings UI.
+ *   3. QQ official bot: WebSocket gateway (intents GROUP_AND_C2C_EVENT) receives
+ *      C2C / group-@ messages and passively replies (msg_id) with the LAN entry.
+ *      Official proactive push is no longer offered, so replies are the reliable
+ *      way to get the entry to the phone QQ app.
+ *
+ * Compatible with DSH 0.2.0-rc.2 … 0.2.2-rc.1: only long-standing host APIs are
+ * used (`webServer.register`, `webServer.host/port`,
+ * `connection.authenticatedUrl`, `connection.requestRejection/admit`).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import { randomBytes, createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export const inject = ['webServer', 'connection'];
+
+const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+const CONFIG_PATH = path.join(DSH_HOME, 'dsh-lan-qq-bridge.json');
+const SECRET_REF = 'DSH_LAN_QQ_APP_SECRET';
+const TOKEN_URLS = ['https://api.bot.qq.com/app/getAppAccessToken', 'https://bots.qq.com/app/getAppAccessToken'];
+const API_BASES = ['https://api.bot.qq.com', 'https://api.sgroup.qq.com'];
+const GROUP_AND_C2C_INTENTS = 1 << 25;
+const PORT_START = 42520;
+const PORT_SPAN = 20;
+const PUBLIC_PORT_START = 42540;
+const PUBLIC_PORT_SPAN = 20;
+const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
+const CLOUDFLARED_BIN = path.join(PLUGIN_DIR, 'vendor', 'cloudflared-linux-arm64');
+
+function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  return { salt, hash: scryptSync(String(password), salt, 32).toString('hex') };
+}
+
+function verifyPassword(password, salt, hash) {
+  try {
+    const got = Buffer.from(scryptSync(String(password), salt, 32).toString('hex'), 'hex');
+    const want = Buffer.from(String(hash), 'hex');
+    return got.length === want.length && timingSafeEqual(got, want);
+  } catch { return false; }
+}
+
+function loadConfig() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    return {
+      token: typeof raw.token === 'string' && raw.token.length >= 16 ? raw.token : '',
+      secretFallback: typeof raw.secretFallback === 'string' ? raw.secretFallback : '',
+      qq: {
+        appId: typeof raw.qq?.appId === 'string' ? raw.qq.appId : '',
+        lastMessageAt: Number(raw.qq?.lastMessageAt) || 0,
+        lastReplyAt: Number(raw.qq?.lastReplyAt) || 0,
+        lastReplyOk: raw.qq?.lastReplyOk === true,
+        lastError: typeof raw.qq?.lastError === 'string' ? raw.qq.lastError : '',
+      },
+      public: {
+        enabled: raw.public?.enabled === true,
+        requireAuth: raw.public?.requireAuth !== false,
+        username: typeof raw.public?.username === 'string' && raw.public.username.trim() ? raw.public.username.trim() : 'dsh',
+        passwordSalt: typeof raw.public?.passwordSalt === 'string' ? raw.public.passwordSalt : '',
+        passwordHash: typeof raw.public?.passwordHash === 'string' ? raw.public.passwordHash : '',
+        token: typeof raw.public?.token === 'string' && raw.public.token.length >= 16 ? raw.public.token : '',
+      },
+    };
+  } catch {
+    return { token: '', secretFallback: '', qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
+  }
+}
+
+function saveConfig(cfg) {
+  try {
+    fs.mkdirSync(DSH_HOME, { recursive: true });
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  } catch (err) {
+    console.warn('[dsh-lan-qq] cannot save config:', err && err.message);
+  }
+}
+
+function lanIPv4() {
+  const list = [];
+  try {
+    for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+      for (const a of addrs || []) {
+        if (a && a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')) list.push({ name, address: a.address });
+      }
+    }
+  } catch {}
+  if (list.length === 0) return '';
+  const preferred = list.find((x) => /^(wlan|wlp|en|eth|ap)/i.test(x.name)) || list[0];
+  return preferred.address;
+}
+
+function hostForUrl(host) {
+  return String(host).includes(':') && !String(host).startsWith('[') ? `[${host}]` : String(host);
+}
+
+function sendJson(res, status, value) {
+  try {
+    const body = Buffer.from(JSON.stringify(value), 'utf8');
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': String(body.length) });
+    res.end(body);
+  } catch {}
+}
+
+function readJson(req, limit = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) { reject(new Error('request body too large')); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) { resolve({}); return; }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new Error('invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+export function apply(ctx) {
+  const cfg = loadConfig();
+  if (!cfg.token) {
+    cfg.token = randomBytes(18).toString('base64url');
+    saveConfig(cfg);
+  }
+  if (!cfg.public) cfg.public = { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' };
+  if (!cfg.public.token) {
+    cfg.public.token = randomBytes(18).toString('base64url');
+    saveConfig(cfg);
+  }
+  const webServer = ctx.webServer;
+  const connection = ctx.connection;
+  let credentials;
+  try { credentials = ctx.get ? ctx.get('credentials') : undefined; } catch { credentials = undefined; }
+
+  const state = {
+    disposed: false,
+    server: null,
+    port: 0,
+    ip: lanIPv4(),
+    error: '',
+    target: '',
+    public: { server: null, port: 0, url: '', error: '', tunnel: null, starting: false, provider: '' },
+  };
+
+  const gw = {
+    ws: null,
+    run: 0,
+    heartbeat: null,
+    hello: null,
+    seq: null,
+    connected: false,
+    error: '',
+    reconnectTimer: null,
+    delay: 5000,
+    seen: new Set(),
+    seenOrder: [],
+  };
+
+  function getSecret() {
+    return (async () => {
+      try {
+        if (credentials && typeof credentials.resolve === 'function') {
+          const hit = await credentials.resolve(SECRET_REF);
+          if (hit && hit.value) return String(hit.value);
+        }
+      } catch {}
+      return cfg.secretFallback || '';
+    })();
+  }
+
+  async function setSecret(value) {
+    try {
+      if (credentials && typeof credentials.set === 'function') {
+        await credentials.set(SECRET_REF, value);
+        cfg.secretFallback = '';
+        return true;
+      }
+    } catch (err) {
+      console.warn('[dsh-lan-qq] credential store failed, using private config fallback:', err && err.message);
+    }
+    cfg.secretFallback = value;
+    return false;
+  }
+
+  function urlOf() {
+    return state.port && state.ip ? `http://${state.ip}:${state.port}/?token=${cfg.token}` : '';
+  }
+  function publicUrlOf() {
+    return state.public.url ? `${state.public.url}/?token=${cfg.public.token}` : '';
+  }
+
+  function stateView() {
+    return {
+      ok: !state.error,
+      lan: {
+        ip: state.ip,
+        port: state.port,
+        token: cfg.token,
+        url: urlOf(),
+        target: state.target,
+        error: state.error,
+      },
+      qq: {
+        appId: cfg.qq.appId,
+        gatewayOk: gw.connected,
+        gatewayError: gw.error,
+        lastMessageAt: cfg.qq.lastMessageAt,
+        lastReplyAt: cfg.qq.lastReplyAt,
+        lastReplyOk: cfg.qq.lastReplyOk,
+        lastError: cfg.qq.lastError,
+      },
+      public: {
+        enabled: cfg.public.enabled,
+        requireAuth: cfg.public.requireAuth,
+        username: cfg.public.username,
+        hasPassword: Boolean(cfg.public.passwordHash),
+        token: cfg.public.token,
+        port: state.public.port,
+        url: publicUrlOf(),
+        tunnelUrl: state.public.url,
+        error: state.public.error,
+        starting: state.public.starting,
+        provider: state.public.provider,
+      },
+      compatible: 'DSH 0.2.0-rc.2 - 0.2.2-rc.1',
+    };
+  }
+
+  // ---------- QQ official bot: token + messages ----------
+  let accessCache = { value: '', expiresAt: 0, key: '' };
+
+  async function qqAccessToken(appId, secret) {
+    const cacheKey = createHash('sha256').update(String(appId) + '\0' + String(secret)).digest('hex');
+    if (accessCache.value && accessCache.key === cacheKey && accessCache.expiresAt > Date.now() + 30_000) return accessCache.value;
+    let lastErr = '';
+    for (const url of TOKEN_URLS) {
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ appId: String(appId), clientSecret: String(secret) }),
+        });
+        const text = await resp.text();
+        let data;
+        try { data = JSON.parse(text); } catch { data = null; }
+        if (data && data.access_token) {
+          const ttl = Math.max(60, Number(data.expires_in) || 7200);
+          accessCache = { value: data.access_token, expiresAt: Date.now() + ttl * 1000, key: cacheKey };
+          return data.access_token;
+        }
+        const detail = data && (data.code !== undefined || data.message)
+          ? `code=${data.code} ${data.message || ''}`.trim()
+          : text.slice(0, 200);
+        lastErr = `获取 QQ access_token 失败（HTTP ${resp.status}）：${detail}`;
+        if (data && data.code !== undefined) break; // business error: another host returns the same answer
+      } catch (err) {
+        lastErr = `获取 QQ access_token 失败：${(err && err.message) || err}`;
+      }
+    }
+    throw new Error(lastErr || '获取 QQ access_token 失败');
+  }
+
+  /** Try the current official host first, then the retired sgroup host. */
+  async function qqApi(want, path, init, token) {
+    let lastErr = '';
+    for (const base of API_BASES) {
+      try {
+        const resp = await fetch(base + path, Object.assign({}, init, {
+          headers: Object.assign({ Authorization: `QQBot ${token}` }, init.headers || {}),
+        }));
+        const text = await resp.text();
+        let data;
+        try { data = JSON.parse(text); } catch { data = null; }
+        const businessError = data && data.code !== undefined && !data.id && !data.url && !data.access_token;
+        if (resp.ok && !businessError) return data;
+        lastErr = `${want}失败（HTTP ${resp.status}）：${businessError ? `code=${data.code} ${data.message || ''}`.trim() : text.slice(0, 300)}`;
+        if (businessError) throw new Error(lastErr);
+      } catch (err) {
+        if (String(err && err.message || '').startsWith(want + '失败')) throw err;
+        lastErr = `${want}失败：${(err && err.message) || err}`;
+      }
+    }
+    throw new Error(lastErr || `${want}失败`);
+  }
+
+  async function gatewayUrl(token) {
+    let lastErr = '';
+    for (const path of ['/gateway', '/gateway/bot']) {
+      try {
+        const data = await qqApi('获取 QQ 网关地址', path, { method: 'GET' }, token);
+        if (data && typeof data.url === 'string' && data.url) return data.url;
+      } catch (err) { lastErr = String((err && err.message) || err); }
+    }
+    throw new Error(lastErr || '获取 QQ 网关地址失败');
+  }
+
+  function entryText(url, token, withFullLink, publicUrl) {
+    const host = (() => { try { return new URL(url).host; } catch { return ''; } })();
+    const pubHost = (() => { try { return publicUrl ? new URL(publicUrl).host : ''; } catch { return ''; } })();
+    if (withFullLink) {
+      const lines = ['DSH 入口'];
+      if (publicUrl) {
+        lines.push(`公网地址：${publicUrl}`);
+        lines.push(`公网认证：用户名 ${cfg.public.username} + 密码（需要用户名密码时），另外 Token 已包含在链接里`);
+      }
+      lines.push('局域网地址：' + url);
+      lines.push(`局域网 Token：${token}`);
+      lines.push('（公网链接由 Cloudflare/备用 SSH 临时隧道生成，重启后可能变化；给我发任意消息可拿新入口。）');
+      return lines.join('\n');
+    }
+    // Some bots have URL-message restrictions; this variant avoids a literal URL.
+    const lines = ['DSH 入口'];
+    if (pubHost) {
+      lines.push(`公网主机：${pubHost}`);
+      lines.push(`公网 Token：${cfg.public.token}`);
+      lines.push(`公网认证：用户名 ${cfg.public.username} + 密码`);
+    }
+    lines.push(`局域网主机：${host}`);
+    lines.push(`局域网 Token：${token}`);
+    lines.push('打开方式：浏览器地址栏输入 http 协议的主机 + /?token=...');
+    return lines.join('\n');
+  }
+
+  function rememberMessage(id) {
+    if (!id) return false;
+    if (gw.seen.has(id)) return true;
+    gw.seen.add(id);
+    gw.seenOrder.push(id);
+    if (gw.seenOrder.length > 200) {
+      const old = gw.seenOrder.shift();
+      gw.seen.delete(old);
+    }
+    return false;
+  }
+
+  async function replyWithEntry(targetPath, msgId) {
+    const url = urlOf();
+    if (!url) throw new Error(state.error || '局域网代理尚未启动');
+    const publicUrl = publicUrlOf();
+    const appId = String(cfg.qq.appId || '').trim();
+    const secret = await getSecret();
+    if (!appId || !secret) throw new Error('请先填写 QQ 机器人 AppID、AppSecret');
+    const token = await qqAccessToken(appId, secret);
+    const send = async (content) => {
+      const data = await qqApi('发送 QQ 消息', targetPath, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ msg_type: 0, content, msg_id: msgId, msg_seq: 1 }),
+      }, token);
+      return data;
+    };
+    let data;
+    try {
+      data = await send(entryText(url, cfg.token, true, publicUrl));
+    } catch (err) {
+      // Retry once without a literal URL: the platform may require pre-registered message URLs.
+      data = await send(entryText(url, cfg.token, false, publicUrl));
+    }
+    cfg.qq.lastReplyAt = Date.now();
+    cfg.qq.lastReplyOk = true;
+    cfg.qq.lastError = '';
+    saveConfig(cfg);
+    return data;
+  }
+
+  async function handleDispatch(type, d) {
+    if (!d || typeof d !== 'object') return;
+    if (d.author && d.author.bot === true) return;
+    const msgId = typeof d.id === 'string' || typeof d.id === 'number' ? String(d.id) : '';
+    if (rememberMessage(msgId)) return;
+    cfg.qq.lastMessageAt = Date.now();
+    let targetPath = '';
+    if (type === 'C2C_MESSAGE_CREATE') {
+      const openId = d.author && d.author.user_openid;
+      if (openId) targetPath = `/v2/users/${encodeURIComponent(openId)}/messages`;
+    } else if (type === 'GROUP_AT_MESSAGE_CREATE') {
+      if (d.group_openid) targetPath = `/v2/groups/${encodeURIComponent(d.group_openid)}/messages`;
+    }
+    if (!targetPath) return;
+    try {
+      await replyWithEntry(targetPath, msgId);
+    } catch (err) {
+      cfg.qq.lastReplyAt = Date.now();
+      cfg.qq.lastReplyOk = false;
+      cfg.qq.lastError = String((err && err.message) || err);
+      saveConfig(cfg);
+      try { console.warn('[dsh-lan-qq] reply failed:', cfg.qq.lastError); } catch {}
+    }
+  }
+
+  // ---------- QQ official bot: WebSocket gateway ----------
+  function stopGateway() {
+    gw.run += 1;
+    gw.connected = false;
+    if (gw.heartbeat) { clearInterval(gw.heartbeat); gw.heartbeat = null; }
+    if (gw.hello) { clearTimeout(gw.hello); gw.hello = null; }
+    if (gw.reconnectTimer) { clearTimeout(gw.reconnectTimer); gw.reconnectTimer = null; }
+    const ws = gw.ws;
+    gw.ws = null;
+    try { if (ws) ws.close(); } catch {}
+  }
+
+  function scheduleReconnect(run) {
+    if (gw.run !== run || state.disposed) return;
+    if (gw.reconnectTimer) return;
+    const delay = gw.delay;
+    gw.delay = Math.min(60_000, gw.delay * 2);
+    gw.reconnectTimer = setTimeout(() => {
+      gw.reconnectTimer = null;
+      if (gw.run === run && !state.disposed) connectGateway().catch((err) => { gw.error = String((err && err.message) || err); });
+    }, delay);
+  }
+
+  function wsSend(ws, payload) {
+    try { ws.send(JSON.stringify(payload)); } catch {}
+  }
+
+  async function connectGateway() {
+    stopGateway();
+    const run = gw.run;
+    gw.delay = 5000;
+    gw.error = '';
+    const appId = String(cfg.qq.appId || '').trim();
+    const secret = await getSecret();
+    if (!appId || !secret) { gw.error = appId ? '未配置 QQ 机器人 AppSecret' : ''; return; }
+    const WebSocketImpl = globalThis.WebSocket;
+    if (typeof WebSocketImpl !== 'function') { gw.error = '当前 Node 运行时不支持 WebSocket'; return; }
+    const token = await qqAccessToken(appId, secret);
+    if (gw.run !== run) return;
+    const url = await gatewayUrl(token);
+    if (gw.run !== run) return;
+    const ws = new WebSocketImpl(url);
+    gw.ws = ws;
+
+    const onHello = (interval) => {
+      const ms = Math.max(5000, Number(interval) || 30000);
+      if (gw.heartbeat) clearInterval(gw.heartbeat);
+      gw.heartbeat = setInterval(() => {
+        if (gw.ws === ws && ws.readyState === 1) wsSend(ws, { op: 1, d: gw.seq });
+      }, ms);
+    };
+
+    gw.hello = setTimeout(() => {
+      if (gw.run === run && !gw.connected) { try { ws.close(); } catch {} }
+    }, 20000);
+
+    ws.addEventListener('message', async (ev) => {
+      if (gw.run !== run || gw.ws !== ws) return;
+      let text;
+      try {
+        if (typeof ev.data === 'string') text = ev.data;
+        else if (ev.data instanceof ArrayBuffer) text = Buffer.from(ev.data).toString('utf8');
+        else if (ev.data && typeof ev.data.text === 'function') text = await ev.data.text();
+        else text = String(ev.data);
+      } catch { return; }
+      let frame;
+      try { frame = JSON.parse(text); } catch { return; }
+      const op = frame.op;
+      if (op === 10) {
+        onHello(frame.d && frame.d.heartbeat_interval);
+        wsSend(ws, {
+          op: 2,
+          d: {
+            token: `QQBot ${token}`,
+            intents: GROUP_AND_C2C_INTENTS,
+            shard: [0, 1],
+            properties: { $os: 'linux', $browser: 'dsh-lan-qq-bridge', $device: 'dsh-lan-qq-bridge' },
+          },
+        });
+      } else if (op === 1) {
+        wsSend(ws, { op: 1, d: gw.seq });
+      } else if (op === 0) {
+        if (typeof frame.s === 'number') gw.seq = frame.s;
+        if (frame.t === 'READY') {
+          gw.connected = true;
+          gw.error = '';
+          gw.delay = 5000;
+          if (gw.hello) { clearTimeout(gw.hello); gw.hello = null; }
+        } else if (frame.t === 'RESUMED') {
+          gw.connected = true;
+          gw.error = '';
+        } else if (frame.t === 'C2C_MESSAGE_CREATE' || frame.t === 'GROUP_AT_MESSAGE_CREATE') {
+          void handleDispatch(frame.t, frame.d);
+        }
+      } else if (op === 7 || op === 9) {
+        try { ws.close(); } catch {}
+      }
+    });
+    ws.addEventListener('close', () => {
+      if (gw.ws !== ws) return;
+      gw.ws = null;
+      gw.connected = false;
+      if (gw.heartbeat) { clearInterval(gw.heartbeat); gw.heartbeat = null; }
+      scheduleReconnect(run);
+    });
+    ws.addEventListener('error', () => { if (gw.run === run) gw.error = 'QQ 网关连接错误'; });
+  }
+
+  // ---------- LAN reverse proxy ----------
+  function createProxy({ token, publicMode = false, requireAuth = false }) {
+    const targetHost = String(webServer.host || '127.0.0.1') === 'localhost' ? '127.0.0.1' : String(webServer.host || '127.0.0.1');
+    const targetPort = Number(webServer.port);
+    const secure = webServer.protocol === 'https:' || webServer.tls !== undefined && webServer.tls !== null;
+    const authority = `${hostForUrl(targetHost)}:${targetPort}`;
+    const backendOrigin = `${secure ? 'https' : 'http'}://${authority}`;
+    state.target = backendOrigin;
+
+    let launchToken = '';
+    try {
+      const authed = connection.authenticatedUrl(backendOrigin);
+      launchToken = new URL(authed).searchParams.get('token') || '';
+    } catch (err) {
+      state.error = `无法取得 DSH 启动令牌：${(err && err.message) || err}`;
+      return null;
+    }
+    if (!launchToken) { state.error = '无法取得 DSH 启动令牌'; return null; }
+
+    function gateOf(rawUrl) {
+      try {
+        const u = new URL(rawUrl || '/', 'http://lan.invalid');
+        const tokens = u.searchParams.getAll('token');
+        if (tokens.length === 0) return { url: rawUrl, hasToken: false, ok: true };
+        return { url: u, hasToken: true, ok: tokens.length === 1 && tokens[0] === token, pathname: u.pathname };
+      } catch { return { hasToken: true, ok: false }; }
+    }
+
+    function cookieValue() {
+      return createHmac('sha256', cfg.public.token).update('dsh-public:' + cfg.public.username + ':' + cfg.public.passwordHash).digest('base64url');
+    }
+    function hasAuthCookie(req) {
+      try {
+        const needle = 'dsh-lan-public-auth=';
+        const raw = String(req.headers.cookie || '');
+        for (const part of raw.split(';')) {
+          const t = part.trim();
+          if (t.startsWith(needle)) {
+            const got = Buffer.from(t.slice(needle.length));
+            const want = Buffer.from(cookieValue());
+            return got.length === want.length && timingSafeEqual(got, want);
+          }
+        }
+      } catch {}
+      return false;
+    }
+    function verifyBasic(req) {
+      try {
+        const h = String(req.headers.authorization || '');
+        if (!/^Basic\s+/i.test(h)) return false;
+        const raw = Buffer.from(h.replace(/^Basic\s+/i, ''), 'base64').toString('utf8');
+        const idx = raw.indexOf(':');
+        if (idx < 0) return false;
+        const user = raw.slice(0, idx);
+        const pass = raw.slice(idx + 1);
+        return user === cfg.public.username && verifyPassword(pass, cfg.public.passwordSalt, cfg.public.passwordHash);
+      } catch { return false; }
+    }
+    function authCookieHeader() {
+      const secureCookie = /^https:/i.test(String(state.public.url || ''));
+      return 'dsh-lan-public-auth=' + cookieValue() + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' + (secureCookie ? '; Secure' : '');
+    }
+    function requirePublicAuth(req, res) {
+      if (!publicMode || !requireAuth) return { ok: true, setCookie: false };
+      if (hasAuthCookie(req)) return { ok: true, setCookie: false };
+      if (verifyBasic(req)) return { ok: true, setCookie: true };
+      res.writeHead(401, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'WWW-Authenticate': 'Basic realm="DSH public access", charset="UTF-8"',
+        'Cache-Control': 'no-store',
+      });
+      res.end('<!doctype html><meta charset="utf-8"><title>DSH public access</title><body style="background:#111;color:#eee;font-family:sans-serif;padding:40px">需要用户名和密码才能进入 DSH 公网入口。<br>用户名密码通过浏览器的 Basic Auth 弹窗提交。</body>');
+      return { ok: false, setCookie: false };
+    }
+
+    function proxyRequest(req, res) {
+      if (state.disposed) { res.writeHead(503); res.end(); return; }
+      const auth = requirePublicAuth(req, res);
+      if (!auth.ok) return;
+      const gate = gateOf(req.url);
+      if (!gate.ok) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Invalid token'); return; }
+      let reqUrl = req.url || '/';
+      if (gate.hasToken) {
+        if (gate.pathname !== '/') { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Token is only accepted at /'); return; }
+        const u = new URL(reqUrl, 'http://lan.invalid');
+        u.searchParams.set('token', launchToken);
+        reqUrl = u.pathname + u.search;
+      }
+      const headers = Object.assign({}, req.headers);
+      headers.host = authority;
+      if (headers.origin) headers.origin = backendOrigin;
+      if (headers.referer) {
+        try {
+          const r = new URL(headers.referer);
+          if (r.host === `${state.ip}:${state.port}` || (publicMode && state.public.url && r.host === new URL(state.public.url).host)) headers.referer = backendOrigin + r.pathname + r.search;
+        } catch {}
+      }
+      const fail = (err) => {
+        try { if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('DSH backend unavailable: ' + ((err && err.message) || 'error')); } catch {}
+      };
+      const up = (secure ? https : http).request({
+        host: targetHost, port: targetPort, method: req.method, path: reqUrl, headers,
+        rejectUnauthorized: false,
+      }, (upRes) => {
+        const rh = Object.assign({}, upRes.headers);
+        if (typeof rh.location === 'string' && rh.location.startsWith(backendOrigin)) {
+          if (publicMode) rh.location = rh.location.slice(backendOrigin.length) || '/';
+          else rh.location = `http://${state.ip}:${state.port}` + rh.location.slice(backendOrigin.length);
+        }
+        if (auth.setCookie) {
+          const prev = Array.isArray(rh['set-cookie']) ? rh['set-cookie'].slice() : (rh['set-cookie'] ? [rh['set-cookie']] : []);
+          prev.push(authCookieHeader());
+          rh['set-cookie'] = prev;
+        }
+        try { res.writeHead(upRes.statusCode || 502, rh); } catch { return; }
+        upRes.pipe(res);
+      });
+      up.on('error', fail);
+      res.on('close', () => { try { up.destroy(); } catch {} });
+      req.pipe(up);
+    }
+
+    function proxyUpgrade(req, socket, head) {
+      try {
+        if (state.disposed) { socket.destroy(); return; }
+        if (publicMode && requireAuth && !hasAuthCookie(req) && !verifyBasic(req)) {
+          try { socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="DSH public access", charset="UTF-8"\r\nConnection: close\r\n\r\n'); } catch {}
+          socket.destroy(); return;
+        }
+        const gate = gateOf(req.url);
+        if (!gate.ok) { socket.destroy(); return; }
+        const headers = Object.assign({}, req.headers);
+        headers.host = authority;
+        if (headers.origin) headers.origin = backendOrigin;
+        const upstream = net.connect(targetPort, targetHost, () => {
+          const lines = [`${req.method} ${req.url || '/'} HTTP/${req.httpVersion}`];
+          for (const [k, v] of Object.entries(headers)) {
+            if (v === undefined) continue;
+            if (Array.isArray(v)) for (const x of v) lines.push(`${k}: ${x}`);
+            else lines.push(`${k}: ${v}`);
+          }
+          lines.push('', '');
+          upstream.write(lines.join('\r\n'));
+          if (head && head.length) upstream.write(head);
+          upstream.pipe(socket);
+          socket.pipe(upstream);
+        });
+        upstream.on('error', () => socket.destroy());
+        socket.on('error', () => upstream.destroy());
+      } catch { try { socket.destroy(); } catch {} }
+    }
+
+    const server = http.createServer(proxyRequest);
+    server.on('upgrade', proxyUpgrade);
+    server.on('clientError', (err, socket) => { try { socket.destroy(); } catch {} });
+    return server;
+  }
+
+  async function listen(server, ip, start = PORT_START, span = PORT_SPAN, label = '局域网') {
+    for (let port = start; port < start + span; port++) {
+      try {
+        await new Promise((resolve, reject) => {
+          const onError = (err) => { server.removeListener('listening', onListening); reject(err); };
+          const onListening = () => { server.removeListener('error', onError); resolve(); };
+          server.once('error', onError);
+          server.once('listening', onListening);
+          server.listen(port, ip);
+        });
+        return port;
+      } catch (err) {
+        if (err && err.code === 'EADDRINUSE') continue;
+        throw err;
+      }
+    }
+    throw new Error(`${label}端口 ${start}-${start + span - 1} 全部被占用`);
+  }
+
+  function stopPublic() {
+    const proc = state.public.tunnel;
+    state.public.tunnel = null;
+    if (proc) { try { proc.kill('SIGTERM'); } catch {} }
+    const server = state.public.server;
+    state.public.server = null;
+    if (server) {
+      try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch {}
+      try { server.close(); } catch {}
+    }
+    state.public.port = 0;
+    state.public.url = '';
+    state.public.starting = false;
+    state.public.provider = '';
+  }
+
+  function startSshFallback(port) {
+    return new Promise((resolve) => {
+      const proc = spawn('ssh', [
+        '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+        '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
+        '-R', `80:localhost:${port}`, 'nokey@localhost.run',
+      ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      state.public.tunnel = proc;
+      state.public.provider = 'localhost.run';
+      state.public.url = '';
+      state.public.starting = true;
+      let buffer = '';
+      const onData = (chunk) => {
+        if (state.public.tunnel !== proc) return;
+        buffer = (buffer + String(chunk)).slice(-30000);
+        const m = buffer.match(/https:\/\/[a-z0-9-]+\.app\.lhr\.life/i);
+        if (m) {
+          state.public.url = m[0].toLowerCase();
+          state.public.error = '';
+          state.public.starting = false;
+          try { console.log(`[dsh-lan-qq] public entry (localhost.run fallback): ${publicUrlOf()}`); } catch {}
+        }
+      };
+      proc.stdout.on('data', onData);
+      proc.stderr.on('data', onData);
+      proc.on('error', (err) => {
+        if (state.public.tunnel === proc) {
+          state.public.starting = false;
+          state.public.error = '备用 SSH 隧道启动失败：' + String((err && err.message) || err);
+        }
+        resolve(false);
+      });
+      proc.on('exit', (code) => {
+        if (state.public.tunnel !== proc) { resolve(false); return; }
+        state.public.tunnel = null;
+        state.public.url = '';
+        state.public.starting = false;
+        if (!state.disposed && cfg.public.enabled) state.public.error = 'localhost.run SSH 隧道已退出（' + (code ?? '?') + '），请重新保存公网设置';
+        resolve(false);
+      });
+      const timer = setTimeout(() => {
+        if (state.public.tunnel === proc && !state.public.url) {
+          state.public.starting = false;
+          state.public.error = '备用 SSH 隧道启动超时（没有取得 lhr.life 地址）';
+          try { proc.kill('SIGTERM'); } catch {}
+          resolve(false);
+        }
+      }, 30000);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      // If URL already appeared before listeners, resolve true shortly.
+      const check = setInterval(() => {
+        if (state.public.url) { clearInterval(check); resolve(true); }
+        if (state.public.tunnel !== proc) { clearInterval(check); resolve(false); }
+      }, 500);
+      if (check && typeof check.unref === 'function') check.unref();
+    });
+  }
+
+  async function startPublic() {
+    stopPublic();
+    if (!cfg.public.enabled) { state.public.error = ''; return; }
+    if (!state.ip) { state.public.error = '未找到局域网 IPv4 地址，无法启动公网隧道'; return; }
+    if (cfg.public.requireAuth && !cfg.public.passwordHash) {
+      state.public.error = '请先设置公网用户名和密码，或关闭“需要用户名密码”';
+      return;
+    }
+    state.public.starting = true;
+    state.public.error = '';
+    let server = null;
+    try {
+      server = createProxy({ token: cfg.public.token, publicMode: true, requireAuth: cfg.public.requireAuth });
+      if (!server) { state.public.error = state.error || '无法创建公网代理'; state.public.starting = false; return; }
+      const port = await listen(server, '127.0.0.1', PUBLIC_PORT_START, PUBLIC_PORT_SPAN, '公网代理');
+      if (state.disposed) { try { server.close(); } catch {} state.public.starting = false; return; }
+      state.public.server = server;
+      state.public.port = port;
+      if (!fs.existsSync(CLOUDFLARED_BIN)) {
+        state.public.error = 'cloudflared 二进制未找到：vendor/cloudflared-linux-arm64';
+        stopPublic();
+        return;
+      }
+      try { fs.chmodSync(CLOUDFLARED_BIN, 0o755); } catch {}
+      const proc = spawn(CLOUDFLARED_BIN, ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', `http://127.0.0.1:${port}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+      state.public.tunnel = proc;
+      state.public.provider = 'cloudflared';
+      state.public.url = '';
+      let buffer = '';
+      const onData = (chunk) => {
+        if (state.public.tunnel !== proc) return;
+        buffer = (buffer + String(chunk)).slice(-30000);
+        const m = buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+        if (m) {
+          state.public.url = m[0].toLowerCase();
+          state.public.error = '';
+          state.public.starting = false;
+          try { console.log(`[dsh-lan-qq] public entry: ${publicUrlOf()}`); } catch {}
+        }
+      };
+      proc.stdout.on('data', onData);
+      proc.stderr.on('data', onData);
+      proc.on('error', (err) => {
+        if (state.public.tunnel === proc) {
+          state.public.error = 'Cloudflare 隧道启动失败：' + String((err && err.message) || err);
+          state.public.starting = false;
+          state.public.tunnel = null;
+          if (!state.disposed && cfg.public.enabled) {
+            state.public.provider = '';
+            startSshFallback(state.public.port).catch(() => {});
+          }
+        }
+      });
+      proc.on('exit', (code) => {
+        if (state.public.tunnel !== proc) return;
+        state.public.tunnel = null;
+        state.public.url = '';
+        state.public.starting = false;
+        if (!state.disposed && cfg.public.enabled) {
+          state.public.error = 'Cloudflare 隧道退出（' + (code ?? '?') + '），尝试备用 SSH 隧道…';
+          state.public.provider = '';
+          startSshFallback(state.public.port).then((ok) => {
+            if (!ok && !state.public.error) state.public.error = 'Cloudflare 与备用 SSH 隧道都未能启动';
+          });
+        }
+      });
+      const timer = setTimeout(() => {
+        if (state.public.tunnel === proc && !state.public.url) {
+          state.public.starting = false;
+          state.public.error = 'Cloudflare 隧道启动超时（没有取得 trycloudflare.com 地址）';
+          try { proc.kill('SIGTERM'); } catch {}
+        }
+      }, 30000);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    } catch (err) {
+      state.public.starting = false;
+      state.public.error = '启动公网访问失败：' + String((err && err.message) || err);
+      stopPublic();
+    }
+  }
+
+  async function restartPublic() {
+    stopPublic();
+    await startPublic();
+  }
+
+  async function startProxy() {
+    if (state.disposed) return;
+    if (state.ip) {
+      const server = createProxy({ token: cfg.token });
+      if (server) {
+        try {
+          state.port = await listen(server, state.ip, PORT_START, PORT_SPAN, '局域网');
+          if (state.disposed) { try { server.close(); } catch {} return; }
+          state.server = server;
+          state.error = '';
+          server.on('close', () => { if (state.server === server) { state.server = null; state.port = 0; } });
+          try { console.log(`[dsh-lan-qq] LAN entry: ${urlOf()} -> ${state.target}`); } catch {}
+        } catch (err) {
+          state.error = `启动局域网代理失败：${(err && err.message) || err}`;
+          try { server.close(); } catch {}
+        }
+      }
+    } else {
+      state.error = '未找到局域网 IPv4 地址（请先连接 Wi-Fi）';
+    }
+    if (cfg.public.enabled) await startPublic();
+  }
+
+  // ---------- routes for the settings UI ----------
+  const isLocalHost = (req) => {
+    try {
+      const host = String(req.headers.host || '').split(':')[0].replace(/^\[|\]$/g, '');
+      return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === state.ip;
+    } catch { return false; }
+  };
+  const guard = (req, res) => {
+    if (!isLocalHost(req)) { sendJson(res, 403, { ok: false, error: 'forbidden' }); return false; }
+    if (req.headers['sec-fetch-site'] === 'cross-site') { sendJson(res, 403, { ok: false, error: 'cross-site request refused' }); return false; }
+    let rejected = true;
+    try {
+      const verdict = typeof connection.requestRejection === 'function'
+        ? connection.requestRejection(req)
+        : ('rejection' in connection.admit(req) ? connection.admit(req).rejection : undefined);
+      rejected = verdict !== undefined && verdict !== null && verdict !== false;
+    } catch { rejected = true; }
+    if (rejected) { sendJson(res, 401, { ok: false, error: 'unauthorized' }); return false; }
+    return true;
+  };
+
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/state',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      const view = stateView();
+      view.secretSet = Boolean(await getSecret());
+      sendJson(res, 200, view);
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/public',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      try {
+        const body = await readJson(req);
+        if (typeof body.enabled === 'boolean') cfg.public.enabled = body.enabled;
+        if (typeof body.requireAuth === 'boolean') cfg.public.requireAuth = body.requireAuth;
+        if (typeof body.username === 'string') {
+          const name = body.username.trim();
+          if (!name) { sendJson(res, 400, { ok: false, error: '用户名不能为空' }); return; }
+          cfg.public.username = name;
+        }
+        if (typeof body.password === 'string' && body.password !== '') {
+          const hashed = hashPassword(body.password);
+          cfg.public.passwordSalt = hashed.salt;
+          cfg.public.passwordHash = hashed.hash;
+        }
+        if (body.resetToken === true) cfg.public.token = randomBytes(18).toString('base64url');
+        if (cfg.public.enabled && cfg.public.requireAuth && !cfg.public.passwordHash) {
+          sendJson(res, 400, { ok: false, error: '启用公网前请先设置用户名和密码' });
+          return;
+        }
+        saveConfig(cfg);
+        await restartPublic();
+        const view = stateView();
+        view.secretSet = Boolean(await getSecret());
+        sendJson(res, 200, view);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: String((err && err.message) || err) });
+      }
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/qq',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      try {
+        const body = await readJson(req);
+        if (typeof body.appId === 'string') cfg.qq.appId = body.appId.trim();
+        if (typeof body.appSecret === 'string' && body.appSecret.trim() !== '') await setSecret(body.appSecret.trim());
+        cfg.qq.lastError = '';
+        saveConfig(cfg);
+        await connectGateway().catch((err) => { gw.error = String((err && err.message) || err); });
+        const view = stateView();
+        view.secretSet = Boolean(await getSecret());
+        sendJson(res, 200, view);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: String((err && err.message) || err) });
+      }
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/reconnect',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      await connectGateway().catch((err) => { gw.error = String((err && err.message) || err); });
+      const view = stateView();
+      view.secretSet = Boolean(await getSecret());
+      sendJson(res, 200, view);
+    },
+  }));
+
+  // Compatibility alias for pages cached before the QQ flow switched to gateway replies.
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/send',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      await connectGateway().catch((err) => { gw.error = String((err && err.message) || err); });
+      const view = stateView();
+      view.secretSet = Boolean(await getSecret());
+      sendJson(res, 200, view);
+    },
+  }));
+
+  ctx.effect(() => () => {
+    state.disposed = true;
+    stopGateway();
+    stopPublic();
+    const server = state.server;
+    state.server = null;
+    if (server) {
+      try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch {}
+      try { server.close(); } catch {}
+    }
+    state.port = 0;
+  });
+
+  // Start the proxy first (replies need a URL), then the QQ gateway.
+  startProxy().then(() => {
+    if (state.disposed) return;
+    return connectGateway();
+  }).catch((err) => {
+    if (!state.error) state.error = String((err && err.message) || err);
+    if (!gw.error) gw.error = String((err && err.message) || err);
+  });
+}

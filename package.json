@@ -1,0 +1,35 @@
+{
+  "name": "dsh-lan-qq-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "局域网访问 DSH Web（地址+Token）、公网隧道（用户名密码+Token）和 QQ 官方机器人对话回复入口",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "vendor/cloudflared-linux-arm64",
+    "vendor/CLOUDFLARED_LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings-general"
+      ]
+    }
+  }
+}

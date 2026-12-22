@@ -1,0 +1,77 @@
+# dsh-lan-qq-bridge
+
+给 DSH Web 界面开一个**局域网入口**，连接**官方 QQ 机器人**后：在手机 QQ 给机器人发任意消息，它都会把入口回复给你。
+
+## 功能
+
+- 设置 → **局域网访问**：显示可复制的完整链接（`http://<局域网 IP>:<端口>/?token=<Token>`），也能单独复制 Token。
+- 局域网入口由插件起一个小反向代理：监听手机的局域网 IPv4，转发到 DSH 自己的回环监听地址。真正的登录仍是 DSH 自带的「启动令牌换签名 Cookie」，本插件的 Token 只用于放行首次入口访问。
+- **QQ 官方机器人对话即回**：填写 AppID / AppSecret 并连接后，插件通过官方 WebSocket 网关订阅 `GROUP_AND_C2C_EVENT`（单聊消息 + 群 @ 消息）。收到任意消息就用 `msg_id` **被动回复**当前入口（含地址和 Token）。
+- 机器人回复文字里如果含网址被平台拦截，会自动去掉完整网址再回一次（只发主机 + Token，用户手动加 `http` 协议即可）。
+
+> 官方文档说明：主动推送能力已于 2025-04-21 起停止提供，被动回复是可靠方式。因此本插件不再提供「主动发一次」按钮，改为用户给机器人发一句话就回入口。参考：[发送消息](https://raw.githubusercontent.com/tencent-connect/bot-docs/master/docs/develop/api-v2/server-inter/message/send-receive/send.md)、[事件订阅与通知](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html)。
+
+## 使用
+
+1. 打开 DSH Web 的「设置 → 局域网访问」，确认手机已连 Wi-Fi，可复制链接或 Token。
+2. 在 QQ 开放平台创建机器人，拿到 **AppID / AppSecret**；在平台为机器人开启 **WebSocket 事件订阅**，并订阅单聊消息 / 群 @ 消息（本插件使用的 intents 是 `1 << 25`）。
+3. 把 AppID、AppSecret 填入本页，点「保存并连接」。页面显示「QQ 网关：已连接」。
+4. 在手机 QQ 给机器人发送任意内容，机器人会把当前局域网入口回复给你。
+5. 若回复因包含网址失败，到 QQ 开放平台「开发设置 → 消息URL配置」放行；插件也会自动改用不含完整网址的文案重试一次。
+
+## 存储与安全
+
+- 状态文件：`~/.dsh/dsh-lan-qq-bridge.json`（Token、端口、QQ 配置、最近收发状态）。
+- AppSecret：写入 DSH 凭据，键为 `DSH_LAN_QQ_APP_SECRET`；没有凭据服务时才回退到上述私有 JSON。
+- 局域网代理端口固定从 `42520` 开始找空端口（最多 20 个）。
+- `/dsh-lan/*` 配置接口要求 **DSH 的签名浏览器 Cookie**（通过 `connection.requestRejection` 校验），所以局域网里没有登录态的人既读不到 Token，也改不了 QQ 配置。
+- 这是明文 HTTP：只建议在可信的家庭 Wi-Fi 使用；公共网络请停用本插件。
+- QQ 接口优先走当前官方域名 `api.bot.qq.com`，失败时回退旧的 `api.sgroup.qq.com`；取 token 时也尝试 `bots.qq.com`。
+
+## 与 DSH 0.2.0-rc.2 / 0.2.2-rc.1 的差异
+
+已对照官方 npm 包源码 / README：
+
+| 能力 | 0.2.0-rc.2 | 0.2.2-rc.1 | 本插件做法 |
+|---|---|---|---|
+| 设置页扩展 | `settings.section`（id + order + label） | 相同 | 注册 `dsh-lan-qq` |
+| Host 路由 | `webServer.register({kind,path,handler})` | 相同 | 四个 exact 路由 |
+| 启动令牌 | `connection.authenticatedUrl(baseUrl)` | 相同 | 用回环地址取 launch token |
+| 浏览器认证 | `connection.requestRejection` / `admit` | 相同 | 配置接口强制校验 Cookie |
+| Web 监听信息 | `webServer.host / port`，没有 `getOrigin()` | 多了 `getOrigin()` | 只用 host/port |
+| 明文监听 | `--host` 支持具体本机 IP，拒绝 `0.0.0.0` | 相同 | 不自改 DSH 监听，只起代理 |
+
+## 验证状态
+
+在当前 **0.2.2-rc.1** 实例上已实际验证：
+
+- 两个 bundle 安装并激活；`/dsh-lan/state` 返回局域网地址、端口 42520、Token。
+- 正确 Token：`/?token=...` → `303` 写入 Cookie → 之后 `/` 返回 `200`；错误 Token 返回 `401`。
+- 无登录 Cookie 访问 `/dsh-lan/*` 返回 `401`，带 Cookie 返回 `200`。
+- 经代理的 WebSocket 握手（`/api/remote.mux`）返回 `101 Switching Protocols`。
+- 设置页组件用 React 测试渲染器渲染检查通过（网关已连接/最近消息/最近回复等状态均显示）。
+- QQ token 接口 `api.bot.qq.com` 与 `bots.qq.com` 均可访问，错误响应（HTTP 200 + `code`）能被识别。
+
+**0.2.0-rc.2**：已比对官方 `@deepseek-ai/dsh-*@0.2.0-rc.2` 包中上述 API 的签名与调用方式，插件只使用两版共有接口；未在 0.2.0-rc.2 的实机上运行。
+
+**未验证**：真实 QQ 机器人的 WebSocket 登录、事件接收与被动回复（需要真实 AppID/AppSecret 及已开通事件订阅）。
+
+## 互联网访问（公网入口 + 用户名密码认证）
+
+设置 → **局域网访问** 里新增了“互联网访问（Cloudflare 临时隧道）”：
+
+- **启用公网访问**：插件启动一个只监听 `127.0.0.1` 的公网认证代理，再用随插件打包的 `cloudflared-linux-arm64` 启动 Cloudflare quick tunnel。
+- 如果当前网络无法使用 Cloudflare quick tunnel（例如返回 429），插件会自动退到系统 `ssh` 的 `localhost.run` 临时隧道（链接每次变化；是备用方案）。
+- **公网认证**：
+  - 默认公网入口要求 **用户名 + 密码（Basic Auth）+ Token**；Token 放在公网 URL 的 `?token=` 里。
+  - 局域网入口不加用户名密码，保持原来的 Token 启动方式。
+  - 设置页可以勾选“公网需要用户名密码（Token 始终需要）”。
+  - 密码只保存 scrypt 哈希与盐，不保存明文。
+- 公网链接显示在设置页，并带“复制公网链接 / 复制公网 Token”；QQ 机器人的被动回复也会同时带公网与局域网入口。
+- **依赖随插件打包**：
+  - `vendor/cloudflared-linux-arm64` 是随插件仓库/包安装的 cloudflared 二进制（ARM64，约 36 MB）。
+  - `vendor/CLOUDFLARED_LICENSE` 保留其许可证。
+  - 备用隧道的 `ssh` 是系统自带命令，不额外安装 npm 包。
+- 使用前先在设置页填公网用户名并设置密码，勾选启用和认证，再点“保存并启动公网”。
+- 公网代理和隧道会在插件卸载/停用时关闭；关闭“启用公网访问”后公网入口立即失效。
+- 安全提示：这是把 DSH 暴露到公网；请使用强密码。Cloudflare quick tunnel 无 uptime 保证，公网地址会变；60 分钟左右的备用 localhost.run 链接也会变。
