@@ -110,7 +110,9 @@ function hostForUrl(host) {
 function sendJson(res, status, value) {
   try {
     const body = Buffer.from(JSON.stringify(value), 'utf8');
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': String(body.length) });
+    // DSH 0.2.0-rc.2 + compression:gzip 下，带 Content-Length 且 <1024 字节的响应会被卡住；
+    // 不写 Content-Length，走压缩/分块路径，设置页的小 JSON 才能正常返回。
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(body);
   } catch {}
 }
