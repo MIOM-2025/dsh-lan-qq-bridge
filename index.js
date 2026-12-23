@@ -714,7 +714,8 @@ export function apply(ctx) {
       const proc = spawn('ssh', [
         '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
         '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
-        '-R', `80:localhost:${port}`, 'nokey@localhost.run',
+        // localhost.run 的服务端现在解析不了 localhost（报 unknown host），显式写 127.0.0.1 才通。
+        '-R', `80:127.0.0.1:${port}`, 'nokey@localhost.run',
       ], { stdio: ['ignore', 'pipe', 'pipe'] });
       state.public.tunnel = proc;
       state.public.provider = 'localhost.run';

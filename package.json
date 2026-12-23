@@ -1,6 +1,6 @@
 {
   "name": "dsh-lan-qq-bridge",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "局域网访问 DSH Web（地址+Token）、公网隧道（用户名密码+Token）和 QQ 官方机器人对话回复入口",
   "type": "module",

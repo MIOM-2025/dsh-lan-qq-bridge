@@ -2,6 +2,8 @@
 
 给 DSH Web 界面开一个**局域网入口**，连接**官方 QQ 机器人**后：在手机 QQ 给机器人发任意消息，它都会把入口回复给你。
 
+> 1.0.4：Cloudflare quick tunnel 可能返回 429；备用 localhost.run 的 SSH 远程转发改用 `127.0.0.1:端口`（该服务已无法解析 `localhost`，会返回 502）。
+
 > 1.0.1：当 DSH 的 `webserver.host` 配成 `0.0.0.0` 时，代理的上游连接与 `Host` 头改用 `127.0.0.1:端口`。否则 index 页面能打开，但 API/WebSocket 会被 DSH 的 Host 围栏拒绝，页面一直显示 Reconnecting。
 >
 > 1.0.2：设置页的 JSON 响应不再写 `Content-Length`，绕开 DSH 0.2.0-rc.2 在 `compression:gzip` 下小于 1024 字节响应挂起的问题；「设置 → 局域网访问」不再一直显示“正在读取局域网入口…”。
