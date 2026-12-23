@@ -5,6 +5,8 @@
 > 1.0.1：当 DSH 的 `webserver.host` 配成 `0.0.0.0` 时，代理的上游连接与 `Host` 头改用 `127.0.0.1:端口`。否则 index 页面能打开，但 API/WebSocket 会被 DSH 的 Host 围栏拒绝，页面一直显示 Reconnecting。
 >
 > 1.0.2：设置页的 JSON 响应不再写 `Content-Length`，绕开 DSH 0.2.0-rc.2 在 `compression:gzip` 下小于 1024 字节响应挂起的问题；「设置 → 局域网访问」不再一直显示“正在读取局域网入口…”。
+>
+> 1.0.3：主按钮不再用 `--dsw-alias-brand-primary`（暗色主题下是近白色，白字会看不见），改用固定的蓝色 `--dsw-static-blue-600`。
 
 ## 功能
 

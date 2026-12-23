@@ -11,7 +11,9 @@ window.__ModuleLoader__.load({
       border: 'var(--dsw-alias-border-l1, rgba(128,128,128,.35))',
       bg1: 'var(--dsw-alias-bg-layer-1, rgba(128,128,128,.08))',
       bg2: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,.14))',
-      brand: 'var(--dsw-alias-brand-primary, #3b82f6)',
+      // --dsw-alias-brand-primary 在暗色主题下是近白色，用作按钮底色会让白字消失在白底里；
+      // 主按钮统一使用静态蓝（明暗主题一致，白字对比度足够）。
+      brand: 'var(--dsw-static-blue-600, #2563eb)',
       err: 'var(--dsw-alias-state-error-primary, #ef4444)',
       ok: 'var(--dsw-alias-state-success-primary, #10b981)',
     };
