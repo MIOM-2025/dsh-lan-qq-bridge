@@ -206,6 +206,25 @@ export function apply(ctx) {
   function publicUrlOf() {
     return state.public.url ? `${state.public.url}/?token=${cfg.public.token}` : '';
   }
+  async function waitForPublicUrl(timeoutMs = 45000) {
+    if (!cfg.public.enabled) return '';
+    const current = publicUrlOf();
+    if (current) return current;
+    return new Promise((resolve) => {
+      const started = Date.now();
+      let idle = 0;
+      const timer = setInterval(() => {
+        const url = publicUrlOf();
+        if (url) { clearInterval(timer); resolve(url); return; }
+        if (state.public.starting) idle = 0;
+        else idle += 1;
+        if (idle >= 8 || Date.now() - started >= timeoutMs) {
+          clearInterval(timer);
+          resolve('');
+        }
+      }, 400);
+    });
+  }
 
   function stateView() {
     return {
@@ -354,7 +373,7 @@ export function apply(ctx) {
   async function replyWithEntry(targetPath, msgId) {
     const url = urlOf();
     if (!url) throw new Error(state.error || '局域网代理尚未启动');
-    const publicUrl = publicUrlOf();
+    const publicUrl = await waitForPublicUrl(45000);
     const appId = String(cfg.qq.appId || '').trim();
     const secret = await getSecret();
     if (!appId || !secret) throw new Error('请先填写 QQ 机器人 AppID、AppSecret');
