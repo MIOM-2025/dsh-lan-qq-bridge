@@ -370,11 +370,11 @@ export function apply(ctx) {
         lines.push(`公网地址：${publicUrl}`);
         lines.push(`公网认证：用户名 ${cfg.public.username} + 密码（需要用户名密码时），另外 Token 已包含在链接里`);
       } else if (cfg.public.enabled) {
-        lines.push('公网地址：当前公网地址未获取，请在设置里点“重新获取公网地址”后重试');
+        lines.push('公网地址：当前公网地址未获取，请给我发「重新获取公网地址」重试');
       }
       lines.push('局域网地址：' + url);
       lines.push(`局域网 Token：${token}`);
-      lines.push('（公网链接由 Cloudflare/备用 SSH 临时隧道生成，重启后可能变化；给我发任意消息可拿新入口。）');
+      lines.push('（公网链接由 Cloudflare/备用 SSH 临时隧道生成，重启后可能变化；如果公网地址失效，给我发「重新获取公网地址」会自动重新获取。）');
       return lines.join('\n');
     }
     // Some bots have URL-message restrictions; this variant avoids a literal URL.
@@ -384,14 +384,19 @@ export function apply(ctx) {
       lines.push(`公网 Token：${cfg.public.token}`);
       lines.push(`公网认证：用户名 ${cfg.public.username} + 密码`);
     } else if (cfg.public.enabled) {
-      lines.push('公网地址：当前公网地址未获取，请在设置里点“重新获取公网地址”后重试');
+      lines.push('公网地址：当前公网地址未获取，请给我发「重新获取公网地址」重试');
     }
+    lines.push('（发「重新获取公网地址」可以重新加载公网地址。）');
     lines.push(`局域网主机：${host}`);
     lines.push(`局域网 Token：${token}`);
     lines.push('打开方式：浏览器地址栏输入 http 协议的主机 + /?token=...');
     return lines.join('\n');
   }
 
+  function isRefreshPublicCommand(text) {
+    const s = String(text || '').replace(/\s+/g, '');
+    return s.includes('重新获取公网地址') || s.includes('刷新公网地址') || s.includes('更新公网地址');
+  }
   function rememberMessage(id) {
     if (!id) return false;
     if (gw.seen.has(id)) return true;
@@ -448,6 +453,11 @@ export function apply(ctx) {
     }
     if (!targetPath) return;
     try {
+      const content = typeof d.content === 'string' ? d.content : '';
+      if (isRefreshPublicCommand(content) && cfg.public.enabled) {
+        state.public.error = '正在重新获取公网地址…';
+        await restartPublic();
+      }
       await replyWithEntry(targetPath, msgId);
     } catch (err) {
       cfg.qq.lastReplyAt = Date.now();
