@@ -203,11 +203,41 @@ export function apply(ctx) {
   function urlOf() {
     return state.port && state.ip ? `http://${state.ip}:${state.port}/?token=${cfg.token}` : '';
   }
+  let publicHealthTimer = null;
+  let publicHealthBusy = false;
   function publicUrlOf() {
     return state.public.url ? `${state.public.url}/?token=${cfg.public.token}` : '';
   }
+  async function checkPublicHealth() {
+    if (publicHealthBusy || state.disposed || !cfg.public.enabled || state.public.starting || !publicUrlOf()) return;
+    publicHealthBusy = true;
+    try {
+      const r = await fetch(publicUrlOf(), { redirect: 'manual', signal: AbortSignal.timeout(12000), headers: { 'user-agent': 'dsh-lan-health' } });
+      const text = await r.text().catch(() => '');
+      const dead = /This tunnel isn't connected|no localhost\.run tunnel connected/i.test(text);
+      if (dead || r.status === 404 || r.status >= 500) {
+        state.public.url = '';
+        state.public.error = '当前公网地址未获取，正在重新加载…';
+        await restartPublic();
+      }
+    } catch (err) {
+      if (cfg.public.enabled && publicUrlOf()) {
+        state.public.url = '';
+        state.public.error = '当前公网地址未获取，正在重新加载…';
+        await restartPublic().catch(() => {});
+      }
+    } finally {
+      publicHealthBusy = false;
+    }
+  }
+  function startPublicHealth() {
+    if (publicHealthTimer) clearInterval(publicHealthTimer);
+    publicHealthTimer = setInterval(() => { checkPublicHealth().catch(() => {}); }, 30000);
+    if (publicHealthTimer && typeof publicHealthTimer.unref === 'function') publicHealthTimer.unref();
+  }
   async function waitForPublicUrl(timeoutMs = 45000) {
     if (!cfg.public.enabled) return '';
+    if (publicUrlOf()) await checkPublicHealth();
     const current = publicUrlOf();
     if (current) return current;
     return new Promise((resolve) => {
@@ -339,6 +369,8 @@ export function apply(ctx) {
       if (publicUrl) {
         lines.push(`公网地址：${publicUrl}`);
         lines.push(`公网认证：用户名 ${cfg.public.username} + 密码（需要用户名密码时），另外 Token 已包含在链接里`);
+      } else if (cfg.public.enabled) {
+        lines.push('公网地址：当前公网地址未获取，请在设置里点“重新获取公网地址”后重试');
       }
       lines.push('局域网地址：' + url);
       lines.push(`局域网 Token：${token}`);
@@ -351,6 +383,8 @@ export function apply(ctx) {
       lines.push(`公网主机：${pubHost}`);
       lines.push(`公网 Token：${cfg.public.token}`);
       lines.push(`公网认证：用户名 ${cfg.public.username} + 密码`);
+    } else if (cfg.public.enabled) {
+      lines.push('公网地址：当前公网地址未获取，请在设置里点“重新获取公网地址”后重试');
     }
     lines.push(`局域网主机：${host}`);
     lines.push(`局域网 Token：${token}`);
@@ -894,6 +928,7 @@ export function apply(ctx) {
       state.error = '未找到局域网 IPv4 地址（请先连接 Wi-Fi）';
     }
     if (cfg.public.enabled) await startPublic();
+    startPublicHealth();
   }
 
   // ---------- routes for the settings UI ----------
@@ -985,6 +1020,20 @@ export function apply(ctx) {
   }));
 
   ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/public/retry',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      if (!cfg.public.enabled) { sendJson(res, 400, { ok: false, error: '公网访问未启用' }); return; }
+      state.public.error = '正在重新获取公网地址…';
+      await restartPublic();
+      const view = stateView();
+      view.secretSet = Boolean(await getSecret());
+      sendJson(res, 200, view);
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
     kind: 'exact', path: '/dsh-lan/reconnect',
     handler: async (req, res) => {
       if (!guard(req, res)) return;
@@ -1011,6 +1060,7 @@ export function apply(ctx) {
 
   ctx.effect(() => () => {
     state.disposed = true;
+    if (publicHealthTimer) { clearInterval(publicHealthTimer); publicHealthTimer = null; }
     stopGateway();
     stopPublic();
     const server = state.server;

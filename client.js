@@ -105,6 +105,11 @@ window.__ModuleLoader__.load({
         const t = setInterval(() => refresh(false), 2000);
         return () => clearInterval(t);
       }, [data && data.public && data.public.starting]);
+      useEffect(() => {
+        if (!data || !data.public || !data.public.enabled) return undefined;
+        const t = setInterval(() => refresh(false), 8000);
+        return () => clearInterval(t);
+      }, [data && data.public && data.public.enabled]);
 
       async function post(path, payload, label) {
         setBusy(label); setNotice(''); setLoadError('');
@@ -194,6 +199,7 @@ window.__ModuleLoader__.load({
         h('div', { style: row },
           h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { enabled: pubEnabled, requireAuth: pubRequireAuth, username: pubUser, password: pubPassword || undefined }, '保存公网设置') }, busy === '保存公网设置' ? '保存中…' : (pubEnabled ? '保存并启动公网' : '保存公网设置')),
           h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { resetToken: true }, '重置公网 Token') }, '重置公网 Token'),
+          h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/public/retry', {}, '重新获取公网地址') }, busy === '重新获取公网地址' ? '获取中…' : '重新获取公网地址'),
           h('button', { style: btn, onClick: () => refresh(false) }, '刷新')),
 
         h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
