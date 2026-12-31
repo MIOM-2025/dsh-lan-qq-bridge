@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HARNESS</title>
+<style>
+:root{--bg:#242528;--fg:#f4f5f7;--muted:#aeb2b8;--line:#f1f2f4;--input:#9ba1a8;--btn:#f4f5f6;--btnfg:#0e1012;--err:#ff8a8a}
+@media (prefers-color-scheme: light){:root{--bg:#f1f2f4;--fg:#111214;--muted:#595e66;--line:#111214;--input:#7a7f87;--btn:#0e1012;--btnfg:#fff;--err:#b42318}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font-family:"Noto Sans CJK SC","Noto Sans SC",sans-serif}body{min-height:100vh;display:grid;place-items:center}
+.wrap{width:min(92vw,330px);text-align:center;display:flex;flex-direction:column;align-items:center}
+.wordmark{font-size:16px;line-height:24px;font-weight:600;letter-spacing:.08em;margin-bottom:18px}
+.spinner{width:22px;height:22px;border-radius:50%;border:2px solid rgba(128,128,128,.28);position:relative;animation:spin .8s linear infinite;margin-bottom:16px}
+.spinner:after{content:"";position:absolute;inset:-2px;border-radius:inherit;background:conic-gradient(var(--fg) 72deg,transparent 0);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 0);mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 0)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hint{font-size:12px;line-height:18px;color:var(--muted);margin-bottom:22px}
+form{width:100%;display:flex;flex-direction:column;align-items:center}
+.field{width:100%;position:relative;margin-bottom:14px}
+.input{width:100%;height:40px;border-radius:21px;border:1px solid var(--line);background:transparent;color:var(--fg);padding:0 17px;font:inherit;font-size:12.5px;outline:none}
+.input::placeholder{color:var(--input)}.input:focus{box-shadow:0 0 0 2px rgba(128,128,128,.18)}
+.field .input{padding-right:42px}
+.eye{position:absolute;right:12px;top:50%;transform:translateY(-50%);width:25px;height:25px;border:0;background:transparent;padding:0;cursor:pointer;color:#8d9299;display:flex;align-items:center;justify-content:center}
+.eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.eye .off{display:none}.eye.on .off{display:block}.eye.on .on{display:none}
+.btn{width:100%;height:40px;border:0;border-radius:21px;background:var(--btn);color:var(--btnfg);font:inherit;font-size:12.5px;font-weight:650;cursor:pointer;margin-top:2px}.btn:disabled{opacity:.6;cursor:default}
+.err{font-size:11px;color:var(--err);margin-bottom:12px;line-height:1.5}
+.verify{display:none;color:var(--muted);font-size:12px;margin-top:10px}
+.verifying form{display:none}.verifying .verify{display:block}.verifying .hint{margin-bottom:0}
+.small{font-size:10.5px;color:var(--muted);line-height:1.6;margin-top:15px}
+</style></head><body><div class="wrap">
+<div class="wordmark">HARNESS</div>
+<div class="spinner"></div>
+<div class="hint">请输入访问凭据后继续加载</div>
+__ERROR__
+<form method="post" action="/_dsh_gate_unlock">
+  <input type="hidden" name="next" value="__NEXT__">
+  <div class="field"><input class="input" name="username" type="text" placeholder="用户名" autocomplete="username" autocapitalize="off" spellcheck="false" required></div>
+  <div class="field">
+    <input id="pw" class="input" name="password" type="password" placeholder="密码" autocomplete="current-password" required>
+    <button type="button" id="eye" class="eye" aria-label="显示密码"><svg class="on" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/></svg><svg class="off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.2A10.7 10.7 0 0112 6c6 0 9.5 6 9.5 6a17.6 17.6 0 01-3.1 3.7M6.2 6.4C4 8 2.5 12 2.5 12s3.5 6 9.5 6c1.3 0 2.5-.3 3.6-.7"/></svg></button>
+  </div>
+  <button class="btn" type="submit" id="go">确认并继续</button>
+  <div class="verify">正在验证并加载 DSH…</div>
+</form>
+<div class="small">验证在本机完成。页面不保存、不返回用户名、密码或 Token。</div>
+</div>
+<script>
+(function(){
+  var p=document.getElementById('pw'), e=document.getElementById('eye'), f=document.querySelector('form'), b=document.getElementById('go');
+  e.addEventListener('click', function(){
+    var show=p.type==='password';
+    p.type=show?'text':'password';
+    e.classList.toggle('on',show);
+    e.setAttribute('aria-label',show?'隐藏密码':'显示密码');
+    p.focus();
+  });
+  f.addEventListener('submit', function(){
+    document.body.classList.add('verifying');
+    b.disabled=true;
+  });
+})();
+</script></body></html>

@@ -64,7 +64,9 @@ window.__ModuleLoader__.load({
       const [secret, setSecret] = useState('');
       const [pubEnabled, setPubEnabled] = useState(false);
       const [pubRequireAuth, setPubRequireAuth] = useState(true);
-      const [pubUser, setPubUser] = useState('dsh');
+      const [lanLock, setLanLock] = useState(false);
+      const [localLock, setLocalLock] = useState(false);
+      const [pubUser, setPubUser] = useState('');
       const [pubPassword, setPubPassword] = useState('');
       const [busy, setBusy] = useState('');
       const [notice, setNotice] = useState('');
@@ -76,8 +78,10 @@ window.__ModuleLoader__.load({
           setAppId(j.qq?.appId || '');
           setSecret('');
           setPubEnabled(j.public?.enabled === true);
-          setPubRequireAuth(j.public?.requireAuth !== false);
-          setPubUser(j.public?.username || 'dsh');
+          setPubRequireAuth(j.locks ? j.locks.public === true : j.public?.requireAuth !== false);
+          setLanLock(j.locks ? j.locks.lan === true : false);
+          setLocalLock(j.locks ? j.locks.local === true : false);
+          setPubUser('');
           setPubPassword('');
         }
       }
@@ -149,6 +153,7 @@ window.__ModuleLoader__.load({
       const lan = data.lan || {};
       const qq = data.qq || {};
       const pub = data.public || {};
+      const allLocked = pubRequireAuth && lanLock && localLock;
       const url = lan.url || '';
       const gwText = qq.gatewayOk ? '已连接' : (!qq.appId ? '未绑定' : (qq.gatewayError ? '未连接' : '连接中…'));
       const lastMsg = qq.lastMessageAt ? new Date(qq.lastMessageAt).toLocaleString() : '';
@@ -173,23 +178,31 @@ window.__ModuleLoader__.load({
 
         h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
 
+        h('div', { style: { fontSize: 15, fontWeight: 600 } }, '访问锁'),
+        h('div', { style: { color: C.secondary, fontSize: 12 } }, '可以单独锁局域网、公网、本机入口，也可以全部上锁。开启任何锁前需要先设置用户名和密码；凭据只在服务端校验。'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: allLocked, onChange: (e) => { const v = e.target.checked; setPubRequireAuth(v); setLanLock(v); setLocalLock(v); } }), '全部上锁'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: lanLock, onChange: (e) => setLanLock(e.target.checked) }), '局域网上锁'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: pubRequireAuth, onChange: (e) => setPubRequireAuth(e.target.checked) }), '公网上锁'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: localLock, onChange: (e) => setLocalLock(e.target.checked) }), '本机上锁'),
+        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '本机上锁后，在这台手机上直接打开 DSH 也需要输入用户名和密码；请先确认凭据已记住。'),
+        h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock }, '保存访问锁') }, busy === '保存访问锁' ? '保存中…' : '保存访问锁')),
+
+        h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
+
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '互联网访问（Cloudflare 临时隧道）'),
         h('div', { style: { color: C.secondary, fontSize: 12 } },
-          '公网入口通过随插件打包的 cloudflared 启动临时隧道；链接每次启动会变化。公网访问默认需要用户名密码 + Token，局域网入口不需要用户名密码。'),
+          '公网入口通过随插件打包的 cloudflared 启动临时隧道；链接每次启动会变化。是否要求用户名密码由上面的访问锁决定。'),
         h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } },
           h('input', { type: 'checkbox', checked: pubEnabled, onChange: (e) => setPubEnabled(e.target.checked) }),
           '启用公网访问'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } },
-          h('input', { type: 'checkbox', checked: pubRequireAuth, onChange: (e) => setPubRequireAuth(e.target.checked) }),
-          '公网需要用户名密码（Token 始终需要）'),
-        h(Field, { label: '公网用户名' },
-          h('input', { style: input, value: pubUser, placeholder: 'dsh', onChange: (e) => setPubUser(e.target.value) })),
-        h(Field, { label: '公网密码', hint: pub.hasPassword ? '已设置；留空表示不修改' : '设置后才能启用“需要用户名密码”' },
-          h('input', { style: input, type: 'password', value: pubPassword, placeholder: pub.hasPassword ? '已设置（留空不变）' : '设置公网密码', onChange: (e) => setPubPassword(e.target.value) })),
+        h(Field, { label: '登录用户名', hint: pub.hasUsername ? '已设置；留空表示不修改' : '设置后才能开启访问锁' },
+          h('input', { style: input, value: pubUser, placeholder: '输入新的用户名', onChange: (e) => setPubUser(e.target.value) })),
+        h(Field, { label: '登录密码', hint: pub.hasPassword ? '已设置；留空表示不修改' : '设置后才能开启访问锁' },
+          h('input', { style: input, type: 'password', value: pubPassword, placeholder: pub.hasPassword ? '已设置（留空不变）' : '设置登录密码', onChange: (e) => setPubPassword(e.target.value) })),
         pub.error ? h('div', { style: { color: C.err, fontSize: 12, wordBreak: 'break-all' } }, pub.error) : null,
         pub.starting ? h('div', { style: { color: C.secondary, fontSize: 12 } }, '正在启动 Cloudflare 隧道…') : null,
         pub.url ? h(React.Fragment, null,
-          h('div', { style: { fontSize: 12.5, color: C.secondary } }, '公网入口（需要用户名密码 + Token）：'),
+          h('div', { style: { fontSize: 12.5, color: C.secondary } }, '公网入口：'),
           h('div', { style: codeBox }, pub.url),
           h('div', { style: row },
             h('button', { style: btnPrimary, onClick: () => doCopy(pub.url, '已复制公网链接') }, '复制公网链接'),
