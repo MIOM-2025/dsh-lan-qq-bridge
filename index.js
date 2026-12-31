@@ -65,6 +65,7 @@ function loadConfig() {
         lastReplyAt: Number(raw.qq?.lastReplyAt) || 0,
         lastReplyOk: raw.qq?.lastReplyOk === true,
         lastError: typeof raw.qq?.lastError === 'string' ? raw.qq.lastError : '',
+        lastTargetPath: typeof raw.qq?.lastTargetPath === 'string' ? raw.qq.lastTargetPath : '',
       },
       public: {
         enabled: raw.public?.enabled === true,
@@ -76,7 +77,7 @@ function loadConfig() {
       },
     };
   } catch {
-    return { token: '', secretFallback: '', qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
+    return { token: '', secretFallback: '', qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
   }
 }
 
@@ -256,6 +257,20 @@ export function apply(ctx) {
     });
   }
 
+  async function probePublicUrl() {
+    if (!cfg.public.enabled) return true;
+    const url = publicUrlOf();
+    if (!url) return false;
+    try {
+      const r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(12000), headers: { 'user-agent': 'dsh-lan-probe' } });
+      const text = await r.text().catch(() => '');
+      const dead = /This tunnel isn't connected|no localhost\.run tunnel connected/i.test(text);
+      return !(dead || r.status === 404 || r.status >= 500);
+    } catch (err) {
+      return false;
+    }
+  }
+  let qqDeployJob = null;
   function stateView() {
     return {
       ok: !state.error,
@@ -409,33 +424,88 @@ export function apply(ctx) {
     return false;
   }
 
-  async function replyWithEntry(targetPath, msgId) {
-    const url = urlOf();
-    if (!url) throw new Error(state.error || '局域网代理尚未启动');
-    const publicUrl = await waitForPublicUrl(45000);
+  async function sendQQText(targetPath, msgId, content, seq) {
     const appId = String(cfg.qq.appId || '').trim();
     const secret = await getSecret();
     if (!appId || !secret) throw new Error('请先填写 QQ 机器人 AppID、AppSecret');
     const token = await qqAccessToken(appId, secret);
-    const send = async (content) => {
-      const data = await qqApi('发送 QQ 消息', targetPath, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ msg_type: 0, content, msg_id: msgId, msg_seq: 1 }),
-      }, token);
-      return data;
-    };
+    return qqApi('发送 QQ 消息', targetPath, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ msg_type: 0, content, msg_id: msgId, msg_seq: seq || 1 }),
+    }, token);
+  }
+  async function sendQQActive(targetPath, content) {
+    const appId = String(cfg.qq.appId || '').trim();
+    const secret = await getSecret();
+    if (!appId || !secret) throw new Error('请先填写 QQ 机器人 AppID、AppSecret');
+    const token = await qqAccessToken(appId, secret);
+    return qqApi('发送 QQ 主动消息', targetPath, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ msg_type: 0, content }),
+    }, token);
+  }
+  async function sendEntryNow(targetPath, msgId, publicUrl, seq, note) {
+    const url = urlOf();
+    if (!url) throw new Error(state.error || '局域网代理尚未启动');
+    const appId = String(cfg.qq.appId || '').trim();
+    const secret = await getSecret();
+    if (!appId || !secret) throw new Error('请先填写 QQ 机器人 AppID、AppSecret');
+    const token = await qqAccessToken(appId, secret);
+    const send = async (content) => qqApi('发送 QQ 消息', targetPath, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ msg_type: 0, content, msg_id: msgId, msg_seq: seq || 1 }),
+    }, token);
+    const prefix = note ? String(note) + '\n' : '';
     let data;
     try {
-      data = await send(entryText(url, cfg.token, true, publicUrl));
+      data = await send(prefix + entryText(url, cfg.token, true, publicUrl));
     } catch (err) {
-      // Retry once without a literal URL: the platform may require pre-registered message URLs.
-      data = await send(entryText(url, cfg.token, false, publicUrl));
+      data = await send(prefix + entryText(url, cfg.token, false, publicUrl));
     }
     cfg.qq.lastReplyAt = Date.now();
     cfg.qq.lastReplyOk = true;
     cfg.qq.lastError = '';
     saveConfig(cfg);
     return data;
+  }
+  async function notifyRestart() {
+    if (!cfg.qq.lastTargetPath) return;
+    try {
+      const publicUrl = cfg.public.enabled ? await waitForPublicUrl(45000) : '';
+      const lan = urlOf();
+      if (!lan) return;
+      const lines = ['DSH 已重启。'];
+      if (publicUrl) lines.push('公网地址：' + publicUrl);
+      else if (cfg.public.enabled) lines.push('公网地址：当前未获取，请发送「重新获取公网地址」重试。');
+      lines.push('局域网地址：' + lan);
+      lines.push('发送「开启公网地址」/「关闭公网地址」可控制公网入口。');
+      await sendQQActive(cfg.qq.lastTargetPath, lines.join('\n'));
+    } catch (err) {
+      cfg.qq.lastError = '重启通知失败：' + String((err && err.message) || err);
+      saveConfig(cfg);
+    }
+  }
+  async function replyWithEntry(targetPath, msgId) {
+    const publicUrl = await waitForPublicUrl(45000);
+    return sendEntryNow(targetPath, msgId, publicUrl, 1);
+  }
+  async function deployThenEntry(job) {
+    try {
+      await restartPublic();
+      if (job.cancelled) { stopPublic(); return; }
+      if (qqDeployJob !== job) return;
+      const publicUrl = await waitForPublicUrl(45000);
+      if (job.cancelled) { stopPublic(); return; }
+      if (qqDeployJob !== job) return;
+      await sendEntryNow(job.targetPath, job.msgId, publicUrl, 2);
+    } catch (err) {
+      cfg.qq.lastReplyAt = Date.now();
+      cfg.qq.lastReplyOk = false;
+      cfg.qq.lastError = String((err && err.message) || err);
+      saveConfig(cfg);
+    } finally {
+      if (qqDeployJob === job) qqDeployJob = null;
+    }
   }
 
   async function handleDispatch(type, d) {
@@ -452,13 +522,55 @@ export function apply(ctx) {
       if (d.group_openid) targetPath = `/v2/groups/${encodeURIComponent(d.group_openid)}/messages`;
     }
     if (!targetPath) return;
+    cfg.qq.lastTargetPath = targetPath;
+    saveConfig(cfg);
     try {
       const content = typeof d.content === 'string' ? d.content : '';
-      if (isRefreshPublicCommand(content) && cfg.public.enabled) {
-        state.public.error = '正在重新获取公网地址…';
-        await restartPublic();
+      const trimmed = content.trim();
+      const wantEnable = /开启公网地址|打开公网地址/.test(trimmed);
+      const wantDisable = /关闭公网地址|关掉公网地址/.test(trimmed);
+      const wantRefresh = isRefreshPublicCommand(trimmed);
+      const wantCancel = trimmed === '取消' || /取消部署|取消公网/.test(trimmed);
+      if (wantDisable) {
+        if (qqDeployJob) { qqDeployJob.cancelled = true; qqDeployJob = null; }
+        cfg.public.enabled = false;
+        saveConfig(cfg);
+        stopPublic();
+        await sendEntryNow(targetPath, msgId, '', 1, '已关闭公网地址，仅保留局域网地址。');
+        return;
       }
-      await replyWithEntry(targetPath, msgId);
+      const deploying = Boolean(qqDeployJob) || state.public.starting;
+      if (wantCancel && deploying) {
+        if (qqDeployJob) { qqDeployJob.cancelled = true; qqDeployJob = null; }
+        cfg.public.enabled = false;
+        saveConfig(cfg);
+        stopPublic();
+        await sendEntryNow(targetPath, msgId, '', 1, '已取消公网地址部署，仅保留局域网地址。发送「开启公网地址」可重新开启。');
+        return;
+      }
+      if (wantEnable && !cfg.public.enabled) {
+        cfg.public.enabled = true;
+        saveConfig(cfg);
+      }
+      if (wantRefresh && !cfg.public.enabled) {
+        cfg.public.enabled = true;
+        saveConfig(cfg);
+      }
+      const needDeploy = cfg.public.enabled && (wantRefresh || !(await probePublicUrl()));
+      if (needDeploy) {
+        if (qqDeployJob) {
+          try { await sendQQText(targetPath, msgId, '正在部署公网地址，请稍候。发送「取消」可取消部署。', 1); } catch (err) {}
+          return;
+        }
+        state.public.url = '';
+        state.public.error = '正在重新获取公网地址…';
+        try { await sendQQText(targetPath, msgId, '正在部署公网地址，请稍候。发送「取消」可取消部署。', 1); } catch (err) {}
+        const job = { targetPath, msgId, cancelled: false };
+        qqDeployJob = job;
+        deployThenEntry(job);
+        return;
+      }
+      await sendEntryNow(targetPath, msgId, cfg.public.enabled ? publicUrlOf() : '', 1);
     } catch (err) {
       cfg.qq.lastReplyAt = Date.now();
       cfg.qq.lastReplyOk = false;
@@ -1086,6 +1198,9 @@ export function apply(ctx) {
   startProxy().then(() => {
     if (state.disposed) return;
     return connectGateway();
+  }).then(() => {
+    if (state.disposed) return;
+    setTimeout(() => { notifyRestart().catch(() => {}); }, 1500);
   }).catch((err) => {
     if (!state.error) state.error = String((err && err.message) || err);
     if (!gw.error) gw.error = String((err && err.message) || err);
