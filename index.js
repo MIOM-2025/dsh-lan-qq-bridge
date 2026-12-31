@@ -40,6 +40,7 @@ const PUBLIC_PORT_SPAN = 20;
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CLOUDFLARED_BIN = path.join(PLUGIN_DIR, 'vendor', 'cloudflared-linux-arm64');
 const GATE_HTML = (() => { try { return fs.readFileSync(path.join(PLUGIN_DIR, 'gate.html'), 'utf8'); } catch (err) { return ''; } })();
+const BOOT_GATE_JS = (() => { try { return fs.readFileSync(path.join(PLUGIN_DIR, 'boot-gate.js'), 'utf8'); } catch (err) { return ''; } })();
 
 function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
@@ -714,6 +715,17 @@ export function apply(ctx) {
   // ---------- access gate ----------
   const GATE_COOKIE = 'dsh-open-gate';
   const PROXY_HEADER = 'x-dsh-open-proxy';
+  function dshThemePreference() {
+    const dir = process.env.DSH_PROFILE_DIR || path.join(process.env.DSH_HOME || '/root/.dsh', 'profiles', process.env.DSH_PROFILE || 'web');
+    for (const name of ['cordis.patch.yml', 'cordis.yml']) {
+      try {
+        const text = fs.readFileSync(path.join(dir, name), 'utf8');
+        const m = text.match(/- id:\s*ui-theme[\s\S]*?preference:\s*(light|dark|system)/);
+        if (m) return m[1];
+      } catch (err) {}
+    }
+    return 'system';
+  }
   function deviceSig(id) {
     return createHmac('sha256', cfg.access.proxySecret).update('device:' + id).digest('base64url');
   }
@@ -765,13 +777,19 @@ export function apply(ctx) {
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
+  function injectBootGate(html) {
+    const marker = '(globalThis.__DSH_BOOT_READY__ ??= Promise.withResolvers()).resolve()';
+    if (!BOOT_GATE_JS || !html.includes(marker)) return html;
+    return html.replace(marker, () => BOOT_GATE_JS);
+  }
   function safeNext(v) {
     const s = String(v || '/');
     return s.startsWith('/') && !s.startsWith('//') ? s : '/';
   }
   function gatePage(next, error) {
     const err = error ? '<div class="err">' + escHtml(error) + '</div>' : '';
-    return String(GATE_HTML || '<!doctype html><meta charset="utf-8"><title>HARNESS</title><body style="background:#242528;color:#f4f5f7;font-family:sans-serif;display:grid;place-items:center;min-height:100vh">HARNESS</body>')
+    return String(GATE_HTML || '<!doctype html><meta charset="utf-8"><title>HARNESS</title><body style="background:#151517;color:#f9fafb;font-family:sans-serif;display:grid;place-items:center;min-height:100vh">HARNESS</body>')
+      .replace('__THEME__', escHtml(dshThemePreference()))
       .replace('__ERROR__', err).replace('__NEXT__', escHtml(safeNext(next)));
   }
   function serveGate(res, next, error, status) {
@@ -789,6 +807,7 @@ export function apply(ctx) {
   async function handleGateUnlock(req, res) {
     const form = await readForm(req);
     const next = safeNext(form.next);
+    const wantsJson = String(req.headers['x-dsh-gate-json'] || '') === '1';
     if (String(form.username || '') === cfg.public.username && verifyPassword(String(form.password || ''), cfg.public.passwordSalt, cfg.public.passwordHash)) {
       const persistent = form.auto === '1';
       const id = randomBytes(18).toString('base64url');
@@ -803,10 +822,16 @@ export function apply(ctx) {
         ua: String(req.headers['user-agent'] || '').slice(0, 220),
       });
       saveConfig(cfg);
+      if (wantsJson) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': gateCookieHeader(req, id, persistent), 'Cache-Control': 'no-store' });
+        res.end('{"ok":true}');
+        return;
+      }
       res.writeHead(303, { Location: next, 'Set-Cookie': gateCookieHeader(req, id, persistent), 'Cache-Control': 'no-store' });
       res.end();
       return;
     }
+    if (wantsJson) { res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end('{"ok":false,"error":"用户名或密码不正确。"}'); return; }
     serveGate(res, next, '用户名或密码不正确。', 401);
   }
 
@@ -878,15 +903,19 @@ export function apply(ctx) {
     function gateRequired() {
       return publicMode ? cfg.public.requireAuth === true : cfg.access.lan === true;
     }
+    function bootGatePath(p) {
+      return p === '/' || p === '/index.html' || p.startsWith('/assets/') || p.startsWith('/plugins/')
+        || p === '/manifest.webmanifest' || p.startsWith('/favicon') || p === '/dsh-lan/gate-info';
+    }
 
     function proxyRequest(req, res) {
       if (state.disposed) { res.writeHead(503); res.end(); return; }
       let proxyPath = '/';
       try { proxyPath = new URL(req.url || '/', 'http://lan.invalid').pathname; } catch {}
       if (req.method === 'POST' && proxyPath === '/_dsh_gate_unlock') { handleGateUnlock(req, res).catch(() => { try { res.writeHead(500); res.end(); } catch {} }); return; }
-      if (gateRequired() && !hasGateCookie(req)) {
-        if (req.method === 'GET' || req.method === 'HEAD') serveGate(res, req.url || '/');
-        else { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end('authentication required'); }
+      if (gateRequired() && !hasGateCookie(req) && !bootGatePath(proxyPath)) {
+        res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('authentication required');
         return;
       }
       const gate = gateOf(req.url);
@@ -901,6 +930,7 @@ export function apply(ctx) {
       const headers = Object.assign({}, req.headers);
       headers.host = authority;
       headers[PROXY_HEADER] = proxyHeaderValue();
+      headers['x-dsh-open-entry'] = publicMode ? 'public' : 'lan';
       if (headers.origin) headers.origin = backendOrigin;
       if (headers.referer) {
         try {
@@ -940,6 +970,7 @@ export function apply(ctx) {
         const headers = Object.assign({}, req.headers);
         headers.host = authority;
         headers[PROXY_HEADER] = proxyHeaderValue();
+        headers['x-dsh-open-entry'] = publicMode ? 'public' : 'lan';
         if (headers.origin) headers.origin = backendOrigin;
         const upstream = net.connect(targetPort, targetHost, () => {
           const lines = [`${req.method} ${req.url || '/'} HTTP/${req.httpVersion}`];
@@ -1257,6 +1288,17 @@ export function apply(ctx) {
   }));
 
   ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/gate-info',
+    handler: (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      let mode = 'local';
+      if (isProxyRequest(req)) mode = String(req.headers['x-dsh-open-entry'] || '') || 'lan';
+      const required = mode === 'public' ? cfg.public.requireAuth === true : mode === 'lan' ? cfg.access.lan === true : mode === 'local' ? cfg.access.local === true : false;
+      sendJson(res, 200, { required, valid: hasGateCookie(req) });
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
     kind: 'exact', path: '/_dsh_gate_unlock',
     handler: async (req, res) => {
       if (req.method !== 'POST') { res.writeHead(405); res.end('method not allowed'); return; }
@@ -1369,6 +1411,8 @@ export function apply(ctx) {
   });
 
   // Start the proxy first (replies need a URL), then the QQ gateway.
+  ctx.effect(() => webServer.tapIndex(injectBootGate));
+
   // 本机入口锁：包住 DSH 自己的准入检查。代理内部请求带签名头，不受影响。
   if (typeof connection.requestRejection === 'function') {
     const originalRequestRejection = connection.requestRejection.bind(connection);
@@ -1377,17 +1421,6 @@ export function apply(ctx) {
       return originalRequestRejection(req);
     };
     ctx.effect(() => () => { connection.requestRejection = originalRequestRejection; });
-  }
-  if (typeof connection.authorizeIndex === 'function') {
-    const originalAuthorizeIndex = connection.authorizeIndex.bind(connection);
-    connection.authorizeIndex = function (req, res) {
-      if (cfg.access.local && !isProxyRequest(req) && !hasGateCookie(req)) {
-        serveGate(res, req.url || '/', '', 200);
-        return false;
-      }
-      return originalAuthorizeIndex(req, res);
-    };
-    ctx.effect(() => () => { connection.authorizeIndex = originalAuthorizeIndex; });
   }
 
   startProxy().then(() => {
