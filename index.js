@@ -742,6 +742,14 @@ export function apply(ctx) {
     } catch (err) {}
     return GATE_COOKIE + '=' + deviceId + '.' + deviceSig(deviceId) + '; Path=/; HttpOnly; SameSite=Lax' + (persistent ? '; Max-Age=2592000' : '') + (secure ? '; Secure' : '');
   }
+  function clearGateCookieHeader(req) {
+    let secure = Boolean((req.socket && req.socket.encrypted) || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https');
+    try {
+      const host = String(req.headers.host || '').split(':')[0];
+      if (state.public.url && host === new URL(state.public.url).hostname) secure = true;
+    } catch (err) {}
+    return GATE_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (secure ? '; Secure' : '');
+  }
   function proxyHeaderValue() {
     return createHmac('sha256', cfg.access.proxySecret).update('proxy').digest('base64url');
   }
@@ -1303,6 +1311,34 @@ export function apply(ctx) {
     handler: async (req, res) => {
       if (req.method !== 'POST') { res.writeHead(405); res.end('method not allowed'); return; }
       await handleGateUnlock(req, res);
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/gate-auto',
+    handler: async (req, res) => {
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      try {
+        let enabled = false;
+        try { const body = await readJson(req); enabled = body.enabled === true; } catch (err) {}
+        const device = deviceFromRequest(req);
+        if (enabled) {
+          if (!device) { sendJson(res, 400, { ok: false, error: 'no current device' }); return; }
+          device.auto = true;
+          saveConfig(cfg);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': gateCookieHeader(req, device.id, true), 'Cache-Control': 'no-store' });
+          res.end('{"ok":true}');
+          return;
+        }
+        if (device) {
+          cfg.devices = cfg.devices.filter((d) => d.id !== device.id);
+          saveConfig(cfg);
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': clearGateCookieHeader(req), 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, removed: Boolean(device) }));
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: String((err && err.message) || err) });
+      }
     },
   }));
 
