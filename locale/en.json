@@ -1,1 +1,1 @@
-{ "meta": { "title": "LAN access & QQ notify", "description": "Opens a token-gated LAN entry for the DSH web UI and can push its address and token to an official QQ bot chat." } }
+{ "meta": { "title": "Open Network Settings & QQ Notify", "description": "Manage LAN access, public tunnels (username/password + Token), and an official QQ bot reply entry in one place." } }

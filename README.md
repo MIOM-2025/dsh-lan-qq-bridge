@@ -14,13 +14,13 @@
 
 > 1.0.1：当 DSH 的 `webserver.host` 配成 `0.0.0.0` 时，代理的上游连接与 `Host` 头改用 `127.0.0.1:端口`。否则 index 页面能打开，但 API/WebSocket 会被 DSH 的 Host 围栏拒绝，页面一直显示 Reconnecting。
 >
-> 1.0.2：设置页的 JSON 响应不再写 `Content-Length`，绕开 DSH 0.2.0-rc.2 在 `compression:gzip` 下小于 1024 字节响应挂起的问题；「设置 → 局域网访问」不再一直显示“正在读取局域网入口…”。
+> 1.0.2：设置页的 JSON 响应不再写 `Content-Length`，绕开 DSH 0.2.0-rc.2 在 `compression:gzip` 下小于 1024 字节响应挂起的问题；「设置 → 开放网络设置」不再一直显示“正在读取局域网入口…”。
 >
 > 1.0.3：主按钮不再用 `--dsw-alias-brand-primary`（暗色主题下是近白色，白字会看不见），改用固定的蓝色 `--dsw-static-blue-600`。
 
 ## 功能
 
-- 设置 → **局域网访问**：显示可复制的完整链接（`http://<局域网 IP>:<端口>/?token=<Token>`），也能单独复制 Token。
+- 设置 → **开放网络设置**：显示可复制的完整链接（`http://<局域网 IP>:<端口>/?token=<Token>`），也能单独复制 Token。
 - 局域网入口由插件起一个小反向代理：监听手机的局域网 IPv4，转发到 DSH 自己的回环监听地址。真正的登录仍是 DSH 自带的「启动令牌换签名 Cookie」，本插件的 Token 只用于放行首次入口访问。
 - **QQ 官方机器人对话即回**：填写 AppID / AppSecret 并连接后，插件通过官方 WebSocket 网关订阅 `GROUP_AND_C2C_EVENT`（单聊消息 + 群 @ 消息）。收到任意消息就用 `msg_id` **被动回复**当前入口（含地址和 Token）。
 - 机器人回复文字里如果含网址被平台拦截，会自动去掉完整网址再回一次（只发主机 + Token，用户手动加 `http` 协议即可）。
@@ -29,7 +29,7 @@
 
 ## 使用
 
-1. 打开 DSH Web 的「设置 → 局域网访问」，确认手机已连 Wi-Fi，可复制链接或 Token。
+1. 打开 DSH Web 的「设置 → 开放网络设置」，确认手机已连 Wi-Fi，可复制链接或 Token。
 2. 在 QQ 开放平台创建机器人，拿到 **AppID / AppSecret**；在平台为机器人开启 **WebSocket 事件订阅**，并订阅单聊消息 / 群 @ 消息（本插件使用的 intents 是 `1 << 25`）。
 3. 把 AppID、AppSecret 填入本页，点「保存并连接」。页面显示「QQ 网关：已连接」。
 4. 在手机 QQ 给机器人发送任意内容，机器人会把当前局域网入口回复给你。
@@ -68,13 +68,13 @@
 - 设置页组件用 React 测试渲染器渲染检查通过（网关已连接/最近消息/最近回复等状态均显示）。
 - QQ token 接口 `api.bot.qq.com` 与 `bots.qq.com` 均可访问，错误响应（HTTP 200 + `code`）能被识别。
 
-**0.2.0-rc.2**：已在独立 `DSH_HOME` 的 DSH 0.2.0-rc.2 临时实例上实机启动验证：插件加载、设置页“局域网访问”入口、`/dsh-lan/state`、`/dsh-lan/public` 以及公网隧道启动（Cloudflare 429 时自动回退 localhost.run）均可用；页面无脚本错误。
+**0.2.0-rc.2**：已在独立 `DSH_HOME` 的 DSH 0.2.0-rc.2 临时实例上实机启动验证：插件加载、设置页“开放网络设置”入口、`/dsh-lan/state`、`/dsh-lan/public` 以及公网隧道启动（Cloudflare 429 时自动回退 localhost.run）均可用；页面无脚本错误。
 
 **未验证**：真实 QQ 机器人的 WebSocket 登录、事件接收与被动回复（需要真实 AppID/AppSecret 及已开通事件订阅）。
 
 ## 互联网访问（公网入口 + 用户名密码认证）
 
-设置 → **局域网访问** 里新增了“互联网访问（Cloudflare 临时隧道）”：
+设置 → **开放网络设置** 里新增了“互联网访问（Cloudflare 临时隧道）”：
 
 - **启用公网访问**：插件启动一个只监听 `127.0.0.1` 的公网认证代理，再用随插件打包的 `cloudflared-linux-arm64` 启动 Cloudflare quick tunnel。
 - 如果当前网络无法使用 Cloudflare quick tunnel（例如返回 429），插件会自动退到系统 `ssh` 的 `localhost.run` 临时隧道（链接每次变化；是备用方案）。
