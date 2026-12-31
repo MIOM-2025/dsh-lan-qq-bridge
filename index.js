@@ -65,6 +65,7 @@ function loadConfig() {
         local: raw.access?.local === true,
         proxySecret: typeof raw.access?.proxySecret === 'string' ? raw.access.proxySecret : '',
       },
+      devices: Array.isArray(raw.devices) ? raw.devices.filter((d) => d && typeof d.id === 'string') : [],
       qq: {
         appId: typeof raw.qq?.appId === 'string' ? raw.qq.appId : '',
         lastMessageAt: Number(raw.qq?.lastMessageAt) || 0,
@@ -83,7 +84,7 @@ function loadConfig() {
       },
     };
   } catch {
-    return { token: '', secretFallback: '', access: { lan: false, local: false, proxySecret: '' }, qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
+    return { token: '', secretFallback: '', access: { lan: false, local: false, proxySecret: '' }, devices: [], qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
   }
 }
 
@@ -150,6 +151,7 @@ export function apply(ctx) {
   if (!cfg.public) cfg.public = { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' };
   if (!cfg.access) cfg.access = { lan: false, local: false, proxySecret: '' };
   if (!cfg.access.proxySecret) cfg.access.proxySecret = randomBytes(32).toString('base64url');
+  if (!Array.isArray(cfg.devices)) cfg.devices = [];
   if (!cfg.public.token) {
     cfg.public.token = randomBytes(18).toString('base64url');
     saveConfig(cfg);
@@ -304,6 +306,14 @@ export function apply(ctx) {
         public: cfg.public.requireAuth === true,
         local: cfg.access.local === true,
       },
+      devices: cfg.devices.slice().sort((a, b) => Number(b.lastSeen || b.createdAt || 0) - Number(a.lastSeen || a.createdAt || 0)).map((d) => ({
+        id: d.id,
+        createdAt: Number(d.createdAt || 0),
+        lastSeen: Number(d.lastSeen || d.createdAt || 0),
+        auto: d.auto === true,
+        ip: String(d.ip || ''),
+        ua: String(d.ua || ''),
+      })),
       public: {
         enabled: cfg.public.enabled,
         requireAuth: cfg.public.requireAuth,
@@ -704,8 +714,21 @@ export function apply(ctx) {
   // ---------- access gate ----------
   const GATE_COOKIE = 'dsh-open-gate';
   const PROXY_HEADER = 'x-dsh-open-proxy';
-  function gateCookieValue() {
-    return createHmac('sha256', cfg.token).update('gate:' + cfg.public.username + ':' + cfg.public.passwordHash).digest('base64url');
+  function deviceSig(id) {
+    return createHmac('sha256', cfg.access.proxySecret).update('device:' + id).digest('base64url');
+  }
+  function pruneDevices() {
+    const now = Date.now();
+    cfg.devices = cfg.devices.filter((d) => d && typeof d.id === 'string' && now - Number(d.createdAt || 0) < 30 * 86400000);
+    if (cfg.devices.length > 50) cfg.devices = cfg.devices.slice(-50);
+  }
+  function gateCookieHeader(req, deviceId, persistent) {
+    let secure = Boolean((req.socket && req.socket.encrypted) || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https');
+    try {
+      const host = String(req.headers.host || '').split(':')[0];
+      if (state.public.url && host === new URL(state.public.url).hostname) secure = true;
+    } catch (err) {}
+    return GATE_COOKIE + '=' + deviceId + '.' + deviceSig(deviceId) + '; Path=/; HttpOnly; SameSite=Lax' + (persistent ? '; Max-Age=2592000' : '') + (secure ? '; Secure' : '');
   }
   function proxyHeaderValue() {
     return createHmac('sha256', cfg.access.proxySecret).update('proxy').digest('base64url');
@@ -717,27 +740,28 @@ export function apply(ctx) {
       return got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
     } catch { return false; }
   }
-  function hasGateCookie(req) {
+  function deviceFromRequest(req) {
     try {
       const raw = String(req.headers.cookie || '');
       for (const part of raw.split(';')) {
         const t = part.trim();
         if (!t.startsWith(GATE_COOKIE + '=')) continue;
-        const got = Buffer.from(t.slice(GATE_COOKIE.length + 1));
-        const want = Buffer.from(gateCookieValue());
-        return got.length === want.length && timingSafeEqual(got, want);
+        const value = t.slice(GATE_COOKIE.length + 1);
+        const idx = value.lastIndexOf('.');
+        if (idx <= 0) return null;
+        const id = value.slice(0, idx);
+        const sig = value.slice(idx + 1);
+        const want = deviceSig(id);
+        if (sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+        const d = cfg.devices.find((x) => x.id === id);
+        if (!d) return null;
+        d.lastSeen = Date.now();
+        return d;
       }
     } catch {}
-    return false;
+    return null;
   }
-  function gateCookieHeader(req) {
-    let secure = Boolean((req.socket && req.socket.encrypted) || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https');
-    try {
-      const host = String(req.headers.host || '').split(':')[0];
-      if (state.public.url && host === new URL(state.public.url).hostname) secure = true;
-    } catch (err) {}
-    return GATE_COOKIE + '=' + gateCookieValue() + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' + (secure ? '; Secure' : '');
-  }
+  function hasGateCookie(req) { return Boolean(deviceFromRequest(req)); }
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -766,7 +790,20 @@ export function apply(ctx) {
     const form = await readForm(req);
     const next = safeNext(form.next);
     if (String(form.username || '') === cfg.public.username && verifyPassword(String(form.password || ''), cfg.public.passwordSalt, cfg.public.passwordHash)) {
-      res.writeHead(303, { Location: next, 'Set-Cookie': gateCookieHeader(req), 'Cache-Control': 'no-store' });
+      const persistent = form.auto === '1';
+      const id = randomBytes(18).toString('base64url');
+      const now = Date.now();
+      pruneDevices();
+      cfg.devices.push({
+        id,
+        createdAt: now,
+        lastSeen: now,
+        auto: persistent,
+        ip: String(req.headers['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || '').slice(0, 80),
+        ua: String(req.headers['user-agent'] || '').slice(0, 220),
+      });
+      saveConfig(cfg);
+      res.writeHead(303, { Location: next, 'Set-Cookie': gateCookieHeader(req, id, persistent), 'Cache-Control': 'no-store' });
       res.end();
       return;
     }
@@ -1224,6 +1261,28 @@ export function apply(ctx) {
     handler: async (req, res) => {
       if (req.method !== 'POST') { res.writeHead(405); res.end('method not allowed'); return; }
       await handleGateUnlock(req, res);
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/devices/revoke',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      try {
+        const body = await readJson(req);
+        const id = String(body.id || '');
+        if (!id) { sendJson(res, 400, { ok: false, error: 'missing device id' }); return; }
+        const before = cfg.devices.length;
+        cfg.devices = cfg.devices.filter((d) => d.id !== id);
+        saveConfig(cfg);
+        const view = stateView();
+        view.removed = before - cfg.devices.length;
+        view.secretSet = Boolean(await getSecret());
+        sendJson(res, 200, view);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: String((err && err.message) || err) });
+      }
     },
   }));
 

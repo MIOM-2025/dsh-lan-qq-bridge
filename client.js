@@ -188,6 +188,15 @@ window.__ModuleLoader__.load({
         h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock }, '保存访问锁') }, busy === '保存访问锁' ? '保存中…' : '保存访问锁')),
 
         h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
+        h('div', { style: { fontSize: 15, fontWeight: 600 } }, '登录的设备'),
+        h('div', { style: { color: C.secondary, fontSize: 11.5 } }, '取消某个设备的登录后，该设备刷新就需要重新登录；浏览器里勾选的“记住密码”是否保留由该设备决定。'),
+        ...(Array.isArray(data.devices) && data.devices.length ? data.devices.map((d) => h('div', { key: d.id, style: { border: '1px solid ' + C.border, borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 } },
+          h('div', { style: { fontSize: 12.5, fontWeight: 600 } }, (d.ua ? String(d.ua).slice(0, 72) : '未知设备') + (d.auto ? ' · 自动登录' : '')),
+          h('div', { style: { fontSize: 11, color: C.secondary } }, '最近：' + new Date(Number(d.lastSeen || d.createdAt || 0)).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) + (d.ip ? ' · ' + d.ip : '')),
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end' } }, h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/devices/revoke', { id: d.id }, '取消登录设备') }, busy === '取消登录设备' ? '取消中…' : '取消登录设备'))
+        )) : [h('div', { key: 'none', style: { color: C.secondary, fontSize: 12 } }, '暂无登录设备')]),
+
+        h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
 
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '互联网访问（Cloudflare 临时隧道）'),
         h('div', { style: { color: C.secondary, fontSize: 12 } },
