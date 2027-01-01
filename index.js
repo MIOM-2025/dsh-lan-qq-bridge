@@ -127,6 +127,11 @@ function loadConfig() {
         public: raw.gate?.public !== false,
       },
       loginEnter: raw.loginEnter === true,
+      ignoreToken: {
+        lan: raw.ignoreToken?.lan === true,
+        local: raw.ignoreToken?.local === true,
+        public: raw.ignoreToken?.public === true,
+      },
       devices: Array.isArray(raw.devices) ? raw.devices.filter((d) => d && typeof d.id === 'string') : [],
       accounts: [],
       qq: {
@@ -150,7 +155,7 @@ function loadConfig() {
     syncPublicAccount(cfg);
     return cfg;
   } catch {
-    return { token: '', secretFallback: '', access: { lan: true, local: false, proxySecret: '' }, gate: { lan: true, local: true, public: true }, loginEnter: false, devices: [], accounts: normalizeAccounts(null, { username: 'dsh' }), qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
+    return { token: '', secretFallback: '', access: { lan: true, local: false, proxySecret: '' }, gate: { lan: true, local: true, public: true }, loginEnter: false, ignoreToken: { lan: false, local: false, public: false }, devices: [], accounts: normalizeAccounts(null, { username: 'dsh' }), qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
   }
 }
 
@@ -217,13 +222,14 @@ export function apply(ctx) {
   if (!cfg.public) cfg.public = { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' };
   if (!cfg.access) cfg.access = { lan: true, local: false, proxySecret: '' };
   if (!cfg.gate) cfg.gate = { lan: true, local: true, public: true };
+  if (!cfg.ignoreToken) cfg.ignoreToken = { lan: false, local: false, public: false };
   if (!cfg.access.proxySecret) cfg.access.proxySecret = randomBytes(32).toString('base64url');
   if (!Array.isArray(cfg.devices)) cfg.devices = [];
   cfg.accounts = normalizeAccounts(cfg.accounts, cfg.public);
   syncPublicAccount(cfg);
   keepOneDevicePerAccount(cfg);
-  if (!cfg.public.token) {
-    cfg.public.token = randomBytes(18).toString('base64url');
+  if (!cfg.public.token || cfg.public.token !== cfg.token) {
+    cfg.public.token = cfg.token;
   }
   saveConfig(cfg);
   const webServer = ctx.webServer;
@@ -282,12 +288,14 @@ export function apply(ctx) {
   }
 
   function urlOf() {
-    return state.port && state.ip ? `http://${state.ip}:${state.port}/?token=${cfg.token}` : '';
+    if (!state.port || !state.ip) return '';
+    return cfg.ignoreToken.lan ? `http://${state.ip}:${state.port}/` : `http://${state.ip}:${state.port}/?token=${cfg.token}`;
   }
   let publicHealthTimer = null;
   let publicHealthBusy = false;
   function publicUrlOf() {
-    return state.public.url ? `${state.public.url}/?token=${cfg.public.token}` : '';
+    if (!state.public.url) return '';
+    return cfg.ignoreToken.public ? `${state.public.url}/` : `${state.public.url}/?token=${cfg.public.token}`;
   }
   async function checkPublicHealth() {
     if (publicHealthBusy || state.disposed || !cfg.public.enabled || state.public.starting || !publicUrlOf()) return;
@@ -378,6 +386,7 @@ export function apply(ctx) {
       },
       gate: { lan: cfg.gate.lan !== false, local: cfg.gate.local !== false, public: cfg.gate.public !== false },
       loginEnter: cfg.loginEnter === true,
+      ignoreToken: { lan: cfg.ignoreToken.lan === true, local: cfg.ignoreToken.local === true, public: cfg.ignoreToken.public === true },
       accounts: cfg.accounts.map((a) => ({
         id: a.id,
         username: a.username,
@@ -951,11 +960,13 @@ export function apply(ctx) {
     }
     if (!launchToken) { state.error = '无法取得 DSH 启动令牌'; return null; }
 
+    function ignoreTokenOn() { return publicMode ? cfg.ignoreToken.public === true : cfg.ignoreToken.lan === true; }
     function gateOf(rawUrl) {
       try {
         const u = new URL(rawUrl || '/', 'http://lan.invalid');
         const tokens = u.searchParams.getAll('token');
-        if (tokens.length === 0) return { url: rawUrl, hasToken: false, ok: true };
+        if (tokens.length === 0) return { url: rawUrl, hasToken: false, ok: true, pathname: u.pathname };
+        if (ignoreTokenOn()) return { url: u, hasToken: true, ok: true, pathname: u.pathname };
         return { url: u, hasToken: true, ok: tokens.length === 1 && tokens[0] === token, pathname: u.pathname };
       } catch { return { hasToken: true, ok: false }; }
     }
@@ -1017,7 +1028,8 @@ export function apply(ctx) {
       const gate = gateOf(req.url);
       if (!gate.ok) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Invalid token'); return; }
       let reqUrl = req.url || '/';
-      if (gate.hasToken) {
+      const shouldInject = gate.hasToken || (ignoreTokenOn() && (gate.pathname === '/' || gate.pathname === ''));
+      if (shouldInject) {
         if (gate.pathname !== '/') { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Token is only accepted at /'); return; }
         const u = new URL(reqUrl, 'http://lan.invalid');
         u.searchParams.set('token', launchToken);
@@ -1350,7 +1362,7 @@ export function apply(ctx) {
           dflt.updatedAt = Date.now();
         }
         syncPublicAccount(cfg);
-        if (body.resetToken === true) cfg.public.token = randomBytes(18).toString('base64url');
+        if (body.resetToken === true) { const t = randomBytes(18).toString('base64url'); cfg.token = t; cfg.public.token = t; }
         if (cfg.public.enabled && cfg.public.requireAuth && cfg.gate.public !== false && !cfg.public.passwordHash) {
           sendJson(res, 400, { ok: false, error: '启用公网前请先设置用户名和密码' });
           return;
@@ -1535,6 +1547,11 @@ export function apply(ctx) {
           local: body.cover && typeof body.cover.local === 'boolean' ? body.cover.local : cfg.gate.local !== false,
           public: body.cover && typeof body.cover.public === 'boolean' ? body.cover.public : cfg.gate.public !== false,
         };
+        const ignore = {
+          lan: body.ignoreToken && typeof body.ignoreToken.lan === 'boolean' ? body.ignoreToken.lan : cfg.ignoreToken.lan === true,
+          local: body.ignoreToken && typeof body.ignoreToken.local === 'boolean' ? body.ignoreToken.local : cfg.ignoreToken.local === true,
+          public: body.ignoreToken && typeof body.ignoreToken.public === 'boolean' ? body.ignoreToken.public : cfg.ignoreToken.public === true,
+        };
         if (((next.lan && cover.lan) || (next.public && cover.public) || (next.local && cover.local)) && !cfg.public.passwordHash) {
           sendJson(res, 400, { ok: false, error: '开启任何入口锁之前，请先设置用户名和密码' });
           return;
@@ -1545,6 +1562,9 @@ export function apply(ctx) {
         cfg.gate.lan = cover.lan;
         cfg.gate.local = cover.local;
         cfg.gate.public = cover.public;
+        cfg.ignoreToken.lan = ignore.lan;
+        cfg.ignoreToken.local = ignore.local;
+        cfg.ignoreToken.public = ignore.public;
         if (typeof body.loginEnter === 'boolean') cfg.loginEnter = body.loginEnter;
         saveConfig(cfg);
         const view = stateView();

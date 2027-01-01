@@ -70,6 +70,9 @@ window.__ModuleLoader__.load({
       const [coverLocal, setCoverLocal] = useState(true);
       const [coverPublic, setCoverPublic] = useState(true);
       const [loginEnter, setLoginEnter] = useState(false);
+      const [ignoreLan, setIgnoreLan] = useState(false);
+      const [ignoreLocal, setIgnoreLocal] = useState(false);
+      const [ignorePublic, setIgnorePublic] = useState(false);
       const [pubUser, setPubUser] = useState('');
       const [pubPassword, setPubPassword] = useState('');
       const [accName, setAccName] = useState('');
@@ -91,6 +94,9 @@ window.__ModuleLoader__.load({
           setCoverLocal(j.gate ? j.gate.local !== false : true);
           setCoverPublic(j.gate ? j.gate.public !== false : true);
           setLoginEnter(j.loginEnter === true);
+          setIgnoreLan(j.ignoreToken ? j.ignoreToken.lan === true : false);
+          setIgnoreLocal(j.ignoreToken ? j.ignoreToken.local === true : false);
+          setIgnorePublic(j.ignoreToken ? j.ignoreToken.public === true : false);
           setPubUser('');
           setPubPassword('');
         }
@@ -193,9 +199,9 @@ window.__ModuleLoader__.load({
         h('div', { style: { color: C.secondary, fontSize: 12 } }, '替换且上锁的入口显示登录界面；替换但未上锁的入口显示“进入”按钮；未替换界面时，即使上锁也直接加载，上锁不生效。'),
         (function(){
           var items = [
-            { key: 'lan', name: '局域网', cover: coverLan, setCover: setCoverLan, locked: lanLock, setLocked: setLanLock },
-            { key: 'local', name: '本机', cover: coverLocal, setCover: setCoverLocal, locked: localLock, setLocked: setLocalLock },
-            { key: 'public', name: '公网', cover: coverPublic, setCover: setCoverPublic, locked: pubRequireAuth, setLocked: setPubRequireAuth },
+            { key: 'lan', name: '局域网', cover: coverLan, setCover: setCoverLan, ignore: ignoreLan, setIgnore: setIgnoreLan, locked: lanLock, setLocked: setLanLock },
+            { key: 'local', name: '本机', cover: coverLocal, setCover: setCoverLocal, ignore: ignoreLocal, setIgnore: setIgnoreLocal, locked: localLock, setLocked: setLocalLock },
+            { key: 'public', name: '公网', cover: coverPublic, setCover: setCoverPublic, ignore: ignorePublic, setIgnore: setIgnorePublic, locked: pubRequireAuth, setLocked: setPubRequireAuth },
           ];
           var cell = { padding: '0 4px', textAlign: 'center', fontSize: 12, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' };
           var nameCell = Object.assign({}, cell, { textAlign: 'center', fontWeight: 500 });
@@ -203,21 +209,24 @@ window.__ModuleLoader__.load({
             h('rect', { x: 5, y: 11, width: 14, height: 9, rx: 2 }),
             h('path', { d: locked ? 'M8 11V8a4 4 0 018 0v3' : 'M8 11V8a4 4 0 017.5-2' })); };
           return h('div', { style: { border: '1px solid ' + C.border, borderRadius: 10, overflow: 'hidden', width: '100%' } },
-            h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 96px 96px', alignItems: 'stretch', background: C.bg2, height: 44, borderBottom: '1px solid ' + C.border } },
+            h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 68px 92px 52px', alignItems: 'stretch', background: C.bg2, height: 44, borderBottom: '1px solid ' + C.border } },
               h('div', { style: Object.assign({}, nameCell, { fontWeight: 600 }) }, '入口'),
-              h('div', { style: Object.assign({}, cell, { fontWeight: 600 }) }, '替换界面'),
+              h('div', { style: Object.assign({}, cell, { fontWeight: 600 }) }, '替换'),
+              h('div', { style: Object.assign({}, cell, { fontWeight: 600 }) }, '忽略Token'),
               h('div', { style: Object.assign({}, cell, { fontWeight: 600 }) }, '锁')),
-            ...items.map(function(it, idx){ return h('div', { key: it.key, style: { display: 'grid', gridTemplateColumns: '1fr 96px 96px', alignItems: 'stretch', height: 54, borderBottom: idx === items.length - 1 ? 'none' : '1px solid ' + C.border } },
+            ...items.map(function(it, idx){ return h('div', { key: it.key, style: { display: 'grid', gridTemplateColumns: '1fr 68px 92px 52px', alignItems: 'stretch', height: 54, borderBottom: idx === items.length - 1 ? 'none' : '1px solid ' + C.border } },
               h('div', { style: nameCell }, it.name),
               h('div', { style: cell }, h('input', { type: 'checkbox', checked: it.cover, style: { margin: 0, width: 17, height: 17, verticalAlign: 'middle', accentColor: C.brand, cursor: 'pointer' }, onChange: function(e){ it.setCover(e.target.checked); } })),
+              h('div', { style: cell }, h('input', { type: 'checkbox', checked: it.ignore, title: '忽略 Token', style: { margin: 0, width: 17, height: 17, verticalAlign: 'middle', accentColor: C.brand, cursor: 'pointer' }, onChange: function(e){ it.setIgnore(e.target.checked); } })),
               h('div', { style: cell }, h('button', { title: it.locked ? '点击解锁' : '点击上锁', 'aria-label': it.locked ? '点击解锁' : '点击上锁', style: Object.assign({}, it.locked ? btnPrimary : btn, { width: 40, height: 34, padding: 0, borderRadius: 9, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }), disabled: busy !== '', onClick: function(){ it.setLocked(!it.locked); } }, lockSvg(it.locked)))
             ); })
           );
         })(),
+        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '忽略 Token：勾选后入口链接不需要再接 ?token=...，代理会自动用 DSH 启动令牌换取登录 Cookie；登录门禁和上锁仍然有效。未勾选时必须带正确 Token。'),
         h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '本机上锁后，在这台手机上直接打开 DSH 也需要输入用户名和密码；请先确认凭据已记住。'),
         h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: loginEnter, onChange: (e) => setLoginEnter(e.target.checked) }), '登录即进入'),
         h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '作用于全部入口：勾选后登录成功直接加载 DSH，已登录设备刷新也直接进入；未勾选时停在“进入”按钮，需要手动点击。'),
-        h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock, cover: { lan: coverLan, local: coverLocal, public: coverPublic }, loginEnter }, '保存访问锁') }, busy === '保存访问锁' ? '保存中…' : '保存访问锁')),
+        h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock, cover: { lan: coverLan, local: coverLocal, public: coverPublic }, ignoreToken: { lan: ignoreLan, local: ignoreLocal, public: ignorePublic }, loginEnter }, '保存访问锁') }, busy === '保存访问锁' ? '保存中…' : '保存访问锁')),
 
         h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '登录账户'),

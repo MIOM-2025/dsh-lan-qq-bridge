@@ -1,11 +1,9 @@
 # dsh-open-gateway · DSH 开放网关
 
-![DSH 开放网关 16:9 宣传封面](promo/dsh-open-gateway-cover-16x9.png)
-
-**宣传素材：**[16:9 封面](promo/dsh-open-gateway-cover-16x9.png) · [宣传长图](promo/dsh-open-gateway-long.png) · [源文件](promo/README.md)
-
 把 DSH 带到本机、局域网与公网：自定义登录门禁、多账户每账户单设备、独立访问锁、公网临时隧道，以及 QQ 官方机器人取入口。
 
+>
+> 1.9.2：各入口增加“忽略 Token”开关；勾选后链接不需要 `?token=`，仍由独立登录门禁保护。公网 Token 与局域网 Token 统一；入口链接在忽略 Token 时自动省略 token 参数。
 >
 > 1.9.1：安全审计：插件设置/账户/设备管理接口新增拒绝代理请求，局域网和公网代理不能再访问这些管理接口，只能在本机通过 DSH 登录后管理。
 >
