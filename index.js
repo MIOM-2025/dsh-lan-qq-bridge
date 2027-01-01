@@ -960,6 +960,25 @@ export function apply(ctx) {
     }
     if (!launchToken) { state.error = '无法取得 DSH 启动令牌'; return null; }
 
+    let dshAuthCookie = '';
+    let dshAuthCookiePromise = null;
+    async function getDshAuthCookie() {
+      if (dshAuthCookie) return dshAuthCookie;
+      if (!dshAuthCookiePromise) {
+        dshAuthCookiePromise = (async () => {
+          const r = await fetch(backendOrigin + '/?token=' + encodeURIComponent(launchToken), { redirect: 'manual', signal: AbortSignal.timeout(12000) });
+          const raw = typeof r.headers.getSetCookie === 'function' ? r.headers.getSetCookie() : [r.headers.get('set-cookie')].filter(Boolean);
+          for (const sc of raw) {
+            const m = String(sc || '').match(/^(dsh-auth-[^=;]+=[^;]+)/);
+            if (m) { dshAuthCookie = m[1]; break; }
+          }
+          if (!dshAuthCookie) throw new Error('无法取得 DSH 登录 Cookie');
+          return dshAuthCookie;
+        })();
+      }
+      try { return await dshAuthCookiePromise; } catch (err) { dshAuthCookiePromise = null; throw err; }
+    }
+
     function ignoreTokenOn() { return publicMode ? cfg.ignoreToken.public === true : cfg.ignoreToken.lan === true; }
     function hasDshAuthCookie(req) { return /(?:^|;\s*)dsh-auth-/.test(String(req.headers.cookie || '')); }
     function gateOf(rawUrl) {
@@ -1016,7 +1035,7 @@ export function apply(ctx) {
         || p === '/manifest.webmanifest' || p.startsWith('/favicon') || p === '/dsh-lan/gate-info';
     }
 
-    function proxyRequest(req, res) {
+    async function proxyRequest(req, res) {
       if (state.disposed) { res.writeHead(503); res.end(); return; }
       let proxyPath = '/';
       try { proxyPath = new URL(req.url || '/', 'http://lan.invalid').pathname; } catch {}
@@ -1030,17 +1049,26 @@ export function apply(ctx) {
       if (!gate.ok) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Invalid token'); return; }
       let reqUrl = req.url || '/';
       const dshAuthed = hasDshAuthCookie(req);
-      const rootPath = gate.pathname === '/' || gate.pathname === '';
-      const shouldInject = gate.hasToken
-        ? (!ignoreTokenOn() || !dshAuthed)
-        : (ignoreTokenOn() && rootPath && !dshAuthed);
-      if (shouldInject) {
+      if (ignoreTokenOn()) {
+        const u = new URL(reqUrl, 'http://lan.invalid');
+        if (u.searchParams.has('token')) { u.searchParams.delete('token'); reqUrl = u.pathname + u.search; }
+      } else if (gate.hasToken) {
         if (gate.pathname !== '/') { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Token is only accepted at /'); return; }
         const u = new URL(reqUrl, 'http://lan.invalid');
         u.searchParams.set('token', launchToken);
         reqUrl = u.pathname + u.search;
       }
       const headers = Object.assign({}, req.headers);
+      if (ignoreTokenOn() && !dshAuthed) {
+        try {
+          const cookie = await getDshAuthCookie();
+          headers.cookie = headers.cookie ? headers.cookie + '; ' + cookie : cookie;
+        } catch (err) {
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('DSH backend unavailable: ' + ((err && err.message) || err));
+          return;
+        }
+      }
       headers.host = authority;
       headers[PROXY_HEADER] = proxyHeaderValue();
       headers['x-dsh-open-entry'] = publicMode ? 'public' : 'lan';
@@ -1071,7 +1099,7 @@ export function apply(ctx) {
       req.pipe(up);
     }
 
-    function proxyUpgrade(req, socket, head) {
+    async function proxyUpgrade(req, socket, head) {
       try {
         if (state.disposed) { socket.destroy(); return; }
         if (gateRequired() && !hasGateCookie(req)) {
@@ -1080,13 +1108,24 @@ export function apply(ctx) {
         }
         const gate = gateOf(req.url);
         if (!gate.ok) { socket.destroy(); return; }
+        let wsUrl = req.url || '/';
+        if (ignoreTokenOn()) {
+          const u = new URL(wsUrl, 'http://lan.invalid');
+          if (u.searchParams.has('token')) { u.searchParams.delete('token'); wsUrl = u.pathname + u.search; }
+        }
         const headers = Object.assign({}, req.headers);
         headers.host = authority;
         headers[PROXY_HEADER] = proxyHeaderValue();
         headers['x-dsh-open-entry'] = publicMode ? 'public' : 'lan';
         if (headers.origin) headers.origin = backendOrigin;
+        if (ignoreTokenOn() && !hasDshAuthCookie(req)) {
+          try {
+            const cookie = await getDshAuthCookie();
+            headers.cookie = headers.cookie ? headers.cookie + '; ' + cookie : cookie;
+          } catch (err) { try { socket.destroy(); } catch {} return; }
+        }
         const upstream = net.connect(targetPort, targetHost, () => {
-          const lines = [`${req.method} ${req.url || '/'} HTTP/${req.httpVersion}`];
+          const lines = [`${req.method} ${wsUrl} HTTP/${req.httpVersion}`];
           for (const [k, v] of Object.entries(headers)) {
             if (v === undefined) continue;
             if (Array.isArray(v)) for (const x of v) lines.push(`${k}: ${x}`);
@@ -1103,7 +1142,7 @@ export function apply(ctx) {
       } catch { try { socket.destroy(); } catch {} }
     }
 
-    const server = http.createServer(proxyRequest);
+    const server = http.createServer((req, res) => { proxyRequest(req, res).catch((err) => { try { if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('DSH backend unavailable: ' + ((err && err.message) || err)); } catch {} }); });
     server.on('upgrade', proxyUpgrade);
     server.on('clientError', (err, socket) => { try { socket.destroy(); } catch {} });
     return server;
