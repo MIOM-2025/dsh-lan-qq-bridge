@@ -23,7 +23,7 @@
   function fillCreds(){
     if (!saved) return;
     user.value=saved.username||''; pw.value=saved.password||''; remember.checked=true;
-    if (saved.auto === true) { eye.classList.add('clear'); eye.setAttribute('aria-label',TXT.clear); }
+    if (typeof saved.password === 'string') { eye.classList.add('clear'); eye.setAttribute('aria-label',TXT.clear); }
   }
   function style(){
     if (document.getElementById('dsh-gate-style')) return;
