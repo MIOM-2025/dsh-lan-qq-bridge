@@ -191,14 +191,26 @@ window.__ModuleLoader__.load({
 
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '加载界面与访问锁'),
         h('div', { style: { color: C.secondary, fontSize: 12 } }, '替换加载界面和上锁分开控制；只有“替换界面”开启且“上锁”开启的入口才显示登录界面。未替换界面时，即使勾选上锁，该入口也直接加载，上锁不生效。开启任何锁前需要先设置用户名和密码。'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: allLocked, onChange: (e) => { const v = e.target.checked; setPubRequireAuth(v); setLanLock(v); setLocalLock(v); } }), '全部上锁'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: lanLock, onChange: (e) => setLanLock(e.target.checked) }), '局域网上锁'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: pubRequireAuth, onChange: (e) => setPubRequireAuth(e.target.checked) }), '公网上锁'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: localLock, onChange: (e) => setLocalLock(e.target.checked) }), '本机上锁'),
-        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '替换加载界面（默认全部替换）：'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: coverLan, onChange: (e) => setCoverLan(e.target.checked) }), '替换局域网加载界面'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: coverLocal, onChange: (e) => setCoverLocal(e.target.checked) }), '替换本机加载界面'),
-        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: coverPublic, onChange: (e) => setCoverPublic(e.target.checked) }), '替换公网加载界面'),
+        (function(){
+          var items = [
+            { key: 'lan', name: '局域网', cover: coverLan, setCover: setCoverLan, locked: lanLock, setLocked: setLanLock },
+            { key: 'local', name: '本机', cover: coverLocal, setCover: setCoverLocal, locked: localLock, setLocked: setLocalLock },
+            { key: 'public', name: '公网', cover: coverPublic, setCover: setCoverPublic, locked: pubRequireAuth, setLocked: setPubRequireAuth },
+          ];
+          var cell = { padding: '7px 4px', textAlign: 'center', fontSize: 12, borderBottom: '1px solid ' + C.border };
+          var nameCell = Object.assign({}, cell, { textAlign: 'left', paddingLeft: 6 });
+          return h('div', { style: { border: '1px solid ' + C.border, borderRadius: 10, overflow: 'hidden' } },
+            h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 86px 86px', alignItems: 'center', background: C.bg2 } },
+              h('div', { style: Object.assign({}, nameCell, { fontWeight: 600 }) }, '入口'),
+              h('div', { style: Object.assign({}, cell, { fontWeight: 600 }) }, '替换界面'),
+              h('div', { style: Object.assign({}, cell, { fontWeight: 600, borderBottom: 'none' }) }, '访问锁')),
+            ...items.map(function(it){ return h('div', { key: it.key, style: { display: 'grid', gridTemplateColumns: '1fr 86px 86px', alignItems: 'center' } },
+              h('div', { style: nameCell }, it.name),
+              h('div', { style: cell }, h('input', { type: 'checkbox', checked: it.cover, onChange: function(e){ it.setCover(e.target.checked); } })),
+              h('div', { style: cell }, h('button', { style: it.locked ? btnPrimary : btn, disabled: busy !== '', onClick: function(){ it.setLocked(!it.locked); } }, it.locked ? '已上锁' : '未上锁'))
+            ); })
+          );
+        })(),
         h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '本机上锁后，在这台手机上直接打开 DSH 也需要输入用户名和密码；请先确认凭据已记住。'),
         h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: loginEnter, onChange: (e) => setLoginEnter(e.target.checked) }), '登录即进入'),
         h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '作用于全部入口：勾选后登录成功直接加载 DSH，已登录设备刷新也直接进入；未勾选时停在“进入”按钮，需要手动点击。'),
