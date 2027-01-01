@@ -220,9 +220,9 @@
       if (document.fonts && document.fonts.status !== 'loaded') { try { document.fonts.ready.then(function(){}); } catch(e) {} return; }
       if (stableTries<6 && tries<70) return;
       started=true; clearInterval(timer);
-      var tr=t.getBoundingClientRect(), wr=whale.getBoundingClientRect();
-      var startW=wr.width, startH=startW*tr.height/tr.width;
-      var sx=wr.left+wr.width/2-startW/2, sy=wr.top+wr.height/2-startH/2;
+      var tr=t.getBoundingClientRect();
+      var startW=tr.width*1.07, startH=tr.height*1.07;
+      var sx=tr.left+tr.width/2-startW/2, sy=tr.top+tr.height/2-startH/2-12;
       var targetColor=getComputedStyle(t).color;
       var clone=t.cloneNode(true); clone.classList.add('dsh-whale-fly'); clone.style.visibility=''; clone.style.color=targetColor; clone.style.filter='none';
       clone.style.left=sx+'px'; clone.style.top=sy+'px'; clone.style.width=startW+'px'; clone.style.height=startH+'px';
