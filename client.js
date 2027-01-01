@@ -197,20 +197,20 @@ window.__ModuleLoader__.load({
             { key: 'local', name: '本机', cover: coverLocal, setCover: setCoverLocal, locked: localLock, setLocked: setLocalLock },
             { key: 'public', name: '公网', cover: coverPublic, setCover: setCoverPublic, locked: pubRequireAuth, setLocked: setPubRequireAuth },
           ];
-          var cell = { padding: '9px 4px', textAlign: 'center', fontSize: 12, borderBottom: '1px solid ' + C.border, minWidth: 0 };
-          var nameCell = Object.assign({}, cell, { textAlign: 'left', paddingLeft: 8 });
+          var cell = { padding: '0 4px', textAlign: 'center', fontSize: 12, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' };
+          var nameCell = Object.assign({}, cell, { textAlign: 'center', fontWeight: 500 });
           var lockSvg = function(locked){ return h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
             h('rect', { x: 5, y: 11, width: 14, height: 9, rx: 2 }),
             h('path', { d: locked ? 'M8 11V8a4 4 0 018 0v3' : 'M8 11V8a4 4 0 017.5-2' })); };
-          return h('div', { style: { border: '1px solid ' + C.border, borderRadius: 10, overflow: 'hidden' } },
-            h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 96px 96px', alignItems: 'center', background: C.bg2 } },
+          return h('div', { style: { border: '1px solid ' + C.border, borderRadius: 10, overflow: 'hidden', width: '100%' } },
+            h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 96px 96px', alignItems: 'stretch', background: C.bg2, height: 44, borderBottom: '1px solid ' + C.border } },
               h('div', { style: Object.assign({}, nameCell, { fontWeight: 600 }) }, '入口'),
               h('div', { style: Object.assign({}, cell, { fontWeight: 600 }) }, '替换界面'),
               h('div', { style: Object.assign({}, cell, { fontWeight: 600 }) }, '锁')),
-            ...items.map(function(it, idx){ return h('div', { key: it.key, style: { display: 'grid', gridTemplateColumns: '1fr 96px 96px', alignItems: 'center' } },
-              h('div', { style: Object.assign({}, nameCell, idx === items.length - 1 ? { borderBottom: 'none' } : null) }, it.name),
-              h('div', { style: Object.assign({}, cell, idx === items.length - 1 ? { borderBottom: 'none' } : null) }, h('input', { type: 'checkbox', checked: it.cover, style: { margin: 0, width: 17, height: 17, verticalAlign: 'middle', accentColor: C.brand, cursor: 'pointer' }, onChange: function(e){ it.setCover(e.target.checked); } })),
-              h('div', { style: Object.assign({}, cell, idx === items.length - 1 ? { borderBottom: 'none' } : null) }, h('button', { title: it.locked ? '点击解锁' : '点击上锁', 'aria-label': it.locked ? '点击解锁' : '点击上锁', style: Object.assign({}, it.locked ? btnPrimary : btn, { width: 40, height: 34, padding: 0, borderRadius: 9, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }), disabled: busy !== '', onClick: function(){ it.setLocked(!it.locked); } }, lockSvg(it.locked)))
+            ...items.map(function(it, idx){ return h('div', { key: it.key, style: { display: 'grid', gridTemplateColumns: '1fr 96px 96px', alignItems: 'stretch', height: 54, borderBottom: idx === items.length - 1 ? 'none' : '1px solid ' + C.border } },
+              h('div', { style: nameCell }, it.name),
+              h('div', { style: cell }, h('input', { type: 'checkbox', checked: it.cover, style: { margin: 0, width: 17, height: 17, verticalAlign: 'middle', accentColor: C.brand, cursor: 'pointer' }, onChange: function(e){ it.setCover(e.target.checked); } })),
+              h('div', { style: cell }, h('button', { title: it.locked ? '点击解锁' : '点击上锁', 'aria-label': it.locked ? '点击解锁' : '点击上锁', style: Object.assign({}, it.locked ? btnPrimary : btn, { width: 40, height: 34, padding: 0, borderRadius: 9, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }), disabled: busy !== '', onClick: function(){ it.setLocked(!it.locked); } }, lockSvg(it.locked)))
             ); })
           );
         })(),
