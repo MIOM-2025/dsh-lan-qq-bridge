@@ -1,5 +1,5 @@
 /**
- * dsh-lan-qq-bridge — LAN entry for the DSH Web UI + QQ official-bot auto reply.
+ * dsh-open-gateway (internal id: dsh-lan-qq-bridge) — LAN/public entry for the DSH Web UI + QQ official-bot auto reply.
  *
  * Host responsibilities:
  *   1. A small reverse proxy bound to the phone's LAN IPv4 address, forwarding to

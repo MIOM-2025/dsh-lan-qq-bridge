@@ -1,8 +1,9 @@
 {
   "name": "dsh-lan-qq-bridge",
-  "version": "1.8.6",
+  "displayName": "dsh-open-gateway",
+  "version": "1.9.0",
   "private": true,
-  "description": "开放网络设置：局域网入口、公网隧道（用户名密码+Token）和 QQ 官方机器人对话回复入口",
+  "description": "DSH Open Gateway：本机/局域网/公网入口、登录门禁、多账户单设备、公网隧道与 QQ 官方机器人入口",
   "type": "module",
   "main": "index.js",
   "exports": {

@@ -171,7 +171,7 @@ window.__ModuleLoader__.load({
       const lastReply = qq.lastReplyAt ? new Date(qq.lastReplyAt).toLocaleString() : '';
 
       return h('div', { style: panel },
-        h('div', { style: { fontSize: 15, fontWeight: 600 } }, '开放网络设置'),
+        h('div', { style: { fontSize: 15, fontWeight: 600 } }, 'DSH 开放网关'),
         h('div', { style: { color: C.secondary, fontSize: 12 } },
           'DSH 仍只监听本机，由本插件在局域网地址上开一个带 Token 校验的入口；打开的仍是同一个 DSH 网页（沿用 DSH 自己的登录 Cookie）。'),
 
@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         ctx.slots.inject('settings.section', () => ctx.slots.register({
-          name: 'settings.section', id: 'dsh-lan-qq', order: 20, label: '开放网络设置',
+          name: 'settings.section', id: 'dsh-lan-qq', order: 20, label: 'DSH 开放网关',
         }, LANQQSettings));
       },
     };
