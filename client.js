@@ -190,7 +190,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
 
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '加载界面与访问锁'),
-        h('div', { style: { color: C.secondary, fontSize: 12 } }, '替换且上锁的入口显示登录界面；替换但未上锁的局域网/公网入口显示“进入”按钮；本机未上锁时直接进入，不显示门禁。未替换界面时上锁不生效。'),
+        h('div', { style: { color: C.secondary, fontSize: 12 } }, '替换且上锁的入口显示登录界面；替换但未上锁的入口显示“进入”按钮；未替换界面时，即使上锁也直接加载，上锁不生效。'),
         (function(){
           var items = [
             { key: 'lan', name: '局域网', cover: coverLan, setCover: setCoverLan, locked: lanLock, setLocked: setLanLock },
