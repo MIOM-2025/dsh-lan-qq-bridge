@@ -1625,6 +1625,9 @@ export function apply(ctx) {
   startProxy().then(() => {
     if (state.disposed) return;
     return connectGateway();
+  }).then(() => {
+    if (state.disposed) return;
+    setTimeout(() => { notifyRestart().catch(() => {}); }, 1500);
   }).catch((err) => {
     if (!state.error) state.error = String((err && err.message) || err);
     if (!gw.error) gw.error = String((err && err.message) || err);
