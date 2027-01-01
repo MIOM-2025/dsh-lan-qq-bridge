@@ -182,7 +182,8 @@
       var tr=t.getBoundingClientRect(), wr=whale.getBoundingClientRect();
       var startW=wr.width, startH=startW*tr.height/tr.width;
       var sx=wr.left+wr.width/2-startW/2, sy=wr.top+wr.height/2-startH/2;
-      var clone=t.cloneNode(true); clone.classList.add('dsh-whale-fly'); clone.style.visibility='';
+      var targetColor=getComputedStyle(t).color;
+      var clone=t.cloneNode(true); clone.classList.add('dsh-whale-fly'); clone.style.visibility=''; clone.style.color=targetColor;
       clone.style.left=sx+'px'; clone.style.top=sy+'px'; clone.style.width=startW+'px'; clone.style.height=startH+'px';
       t.style.visibility='hidden';
       document.body.appendChild(clone);
