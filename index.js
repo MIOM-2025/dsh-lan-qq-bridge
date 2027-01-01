@@ -148,6 +148,7 @@ function loadConfig() {
     };
     cfg.accounts = normalizeAccounts(raw.accounts, cfg.public);
     syncPublicAccount(cfg);
+    cfg.gate = { lan: cfg.access.lan === true, local: cfg.access.local === true, public: cfg.public.requireAuth === true };
     return cfg;
   } catch {
     return { token: '', secretFallback: '', access: { lan: true, local: false, proxySecret: '' }, gate: { lan: true, local: true, public: true }, loginEnter: false, devices: [], accounts: normalizeAccounts(null, { username: 'dsh' }), qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
@@ -221,6 +222,7 @@ export function apply(ctx) {
   if (!Array.isArray(cfg.devices)) cfg.devices = [];
   cfg.accounts = normalizeAccounts(cfg.accounts, cfg.public);
   syncPublicAccount(cfg);
+  cfg.gate = { lan: cfg.access.lan === true, local: cfg.access.local === true, public: cfg.public.requireAuth === true };
   keepOneDevicePerAccount(cfg);
   if (!cfg.public.token) {
     cfg.public.token = randomBytes(18).toString('base64url');
@@ -1528,11 +1530,7 @@ export function apply(ctx) {
           public: typeof body.public === 'boolean' ? body.public : cfg.public.requireAuth === true,
           local: typeof body.local === 'boolean' ? body.local : cfg.access.local === true,
         };
-        const cover = {
-          lan: body.cover && typeof body.cover.lan === 'boolean' ? body.cover.lan : cfg.gate.lan !== false,
-          local: body.cover && typeof body.cover.local === 'boolean' ? body.cover.local : cfg.gate.local !== false,
-          public: body.cover && typeof body.cover.public === 'boolean' ? body.cover.public : cfg.gate.public !== false,
-        };
+        const cover = { lan: next.lan, local: next.local, public: next.public };
         if ((next.lan || next.public || next.local) && !cfg.public.passwordHash) {
           sendJson(res, 400, { ok: false, error: '开启任何入口锁之前，请先设置用户名和密码' });
           return;

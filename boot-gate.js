@@ -86,10 +86,16 @@
     loginBtn.addEventListener('click', function(){ if (stage==='closed') openGate(); else if (stage==='form') verify(); else if (stage==='enter') enterDsh(); });
     panel.addEventListener('submit', function(e){ e.preventDefault(); if (stage==='closed') openGate(); else if (stage==='form') verify(); });
   }
+  var armLoginTimer=null;
+  function armLogin(delay){
+    loginBtn.disabled=true;
+    if (armLoginTimer) clearTimeout(armLoginTimer);
+    armLoginTimer=setTimeout(function(){ armLoginTimer=null; if (stage==='form' || stage==='enter') loginBtn.disabled=false; }, delay || 560);
+  }
   function openGate(){
     if (stage!=='closed') return;
     needAutoAuth=false; stage='form'; root.classList.remove('form-initial','short','auto','enter','guest'); root.classList.add('settled','expanded');
-    loginBtn.classList.remove('enter','loading'); loginBtn.disabled=false;
+    loginBtn.classList.remove('enter','loading'); armLogin(560);
     setTimeout(function(){ user.focus(); },420);
   }
   function hideError(fast, done){
@@ -111,13 +117,13 @@
   }
   function reverseFail(){
     stage='returning'; root.classList.remove('short','auto','enter','guest'); root.classList.add('expanded'); panel.classList.remove('collapsed','verifying'); loginBtn.classList.remove('enter','loading'); loginBtn.disabled=true;
-    setTimeout(function(){ stage='form'; loginBtn.disabled=false; showError('用户名或密码不正确'); },430);
+    setTimeout(function(){ stage='form'; armLogin(520); showError('用户名或密码不正确'); },430);
   }
   function finishSuccess(){
     needAutoAuth=false; persistSaved(); panel.classList.remove('verifying'); loginBtn.classList.remove('loading'); loginBtn.disabled=true; loginBtn.classList.add('enter');
     root.classList.remove('expanded'); root.classList.add('short','enter'); panel.classList.add('collapsed'); error.classList.remove('show'); autoEnter.checked=auto.checked; stage='settling';
     if (info.loginEnter === true) { root.classList.add('guest'); autoEnterSoon(); }
-    setTimeout(function(){ stage='enter'; loginBtn.disabled=false; },380);
+    setTimeout(function(){ stage='enter'; loginBtn.disabled=false; },520);
   }
   function verify(){
     if (stage!=='form') return;
@@ -138,7 +144,7 @@
     needAutoAuth=false;
     if (saved) { saved.auto=false; saved.remember=true; try { localStorage.setItem(KEY,JSON.stringify(saved)); } catch(e) {} }
     root.classList.remove('auto','short','enter','guest'); root.classList.add('form-initial'); panel.classList.remove('collapsed','verifying'); loginBtn.classList.remove('enter','loading'); loginBtn.disabled=false;
-    auto.checked=false; autoEnter.checked=false; remember.checked=true; root.classList.add('expanded'); stage='form';
+    auto.checked=false; autoEnter.checked=false; remember.checked=true; root.classList.add('expanded'); stage='form'; armLogin(560);
     fetch('/dsh-lan/gate-auto',{method:'POST',headers:{'content-type':'application/json','x-dsh-gate-json':'1'},body:'{"enabled":false}',credentials:'same-origin',cache:'no-store'}).catch(function(){});
     setTimeout(function(){ user.focus(); },420);
   }
@@ -154,10 +160,10 @@
   }
   function setFormMode(){
     needAutoAuth=false;
-    root.classList.remove('auto','short','enter','guest'); root.classList.add('form-initial','expanded'); panel.classList.remove('collapsed','verifying'); loginBtn.classList.remove('enter','loading'); loginBtn.disabled=false; stage='form';
+    root.classList.remove('auto','short','enter','guest'); root.classList.add('form-initial','expanded'); panel.classList.remove('collapsed','verifying'); loginBtn.classList.remove('enter','loading'); stage='form'; armLogin(900);
   }
   function setEnterMode(){
-    root.classList.remove('expanded','form-initial','guest'); root.classList.add('auto','short','enter'); panel.classList.add('collapsed'); panel.classList.remove('verifying'); loginBtn.classList.add('enter'); loginBtn.classList.remove('loading'); loginBtn.disabled=false; auto.checked=true; autoEnter.checked=true; remember.checked=true; stage='enter';
+    root.classList.remove('expanded','form-initial','guest'); root.classList.add('auto','short','enter'); panel.classList.add('collapsed'); panel.classList.remove('verifying'); loginBtn.classList.add('enter'); loginBtn.classList.remove('loading'); armLogin(900); auto.checked=true; autoEnter.checked=true; remember.checked=true; stage='enter';
   }
   function target(){
     var sels=[
