@@ -149,7 +149,23 @@
     root.classList.remove('expanded','form-initial'); root.classList.add('auto','short','enter'); panel.classList.add('collapsed'); panel.classList.remove('verifying'); loginBtn.classList.add('enter'); loginBtn.classList.remove('loading'); loginBtn.disabled=false; auto.checked=true; autoEnter.checked=true; remember.checked=true; stage='enter';
   }
   function target(){
-    return document.querySelector('[data-slot="conversation.hero.brand.mark"] svg');
+    var sels=[
+      '[data-slot="conversation.hero.brand.mark"] svg',
+      '[data-slot="conversation.hero.brand.mark"] img',
+      '[data-slot="conversation.hero.brand.mark"] canvas',
+      '[data-slot="conversation.hero.brand.mark"]',
+      '[data-slot*="conversation.hero.brand.mark"] svg',
+      '[data-slot*="hero.brand.mark"] svg',
+      '[data-slot*="hero.brand"] svg'
+    ];
+    for (var i=0;i<sels.length;i++){
+      var list=document.querySelectorAll(sels[i]);
+      for (var j=0;j<list.length;j++){
+        var n=list[j], r=n.getBoundingClientRect();
+        if (r.width>1 && r.height>1) return n;
+      }
+    }
+    return null;
   }
   function enterDsh(){
     if (stage!=='enter') return;
@@ -171,12 +187,15 @@
     root.classList.add('settled');
     var overlay=document.createElement('div'); overlay.className='dsh-gate-overlay'; overlay.appendChild(root); document.body.appendChild(overlay);
     ready.resolve();
-    var started=false, tries=0;
+    var started=false, tries=0, lastTargetKey='', stableTries=0;
     var timer=setInterval(function(){
       if (started) return;
       tries++;
-      var t=target();
-      if (!t || !t.getBoundingClientRect().width) { if (tries>90) { clearInterval(timer); document.body.classList.remove('dsh-gate-active'); document.body.style.overflow=''; overlay.remove(); } return; }
+      var t=target(); var r=t&&t.getBoundingClientRect();
+      if (!t || !r || !r.width) { if (tries>90) { clearInterval(timer); document.body.classList.remove('dsh-gate-active'); document.body.style.overflow=''; overlay.remove(); } return; }
+      var key=[Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)].join(':');
+      if (key===lastTargetKey) stableTries++; else { lastTargetKey=key; stableTries=0; }
+      if (stableTries<2 && tries<40) return;
       started=true; clearInterval(timer);
       document.body.classList.remove('dsh-gate-active'); document.body.style.overflow='';
       var tr=t.getBoundingClientRect(), wr=whale.getBoundingClientRect();
