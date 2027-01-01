@@ -488,7 +488,7 @@ export function apply(ctx) {
       const lines = ['DSH 入口'];
       if (publicUrl) {
         lines.push(`公网地址：${publicUrl}`);
-        lines.push('公网认证：需要登录账号和密码；密码不会发送在消息里。Token 已包含在链接里。');
+        lines.push(`公网认证：用户名 ${cfg.public.username} + 密码（需要用户名密码时），另外 Token 已包含在链接里`);
       } else if (cfg.public.enabled) {
         lines.push('公网地址：当前公网地址未获取，请给我发「重新获取公网地址」重试');
       }
@@ -502,7 +502,7 @@ export function apply(ctx) {
     if (pubHost) {
       lines.push(`公网主机：${pubHost}`);
       lines.push(`公网 Token：${cfg.public.token}`);
-      lines.push('公网认证：需要登录账号和密码；密码不会发送在消息里。');
+      lines.push(`公网认证：用户名 ${cfg.public.username} + 密码`);
     } else if (cfg.public.enabled) {
       lines.push('公网地址：当前公网地址未获取，请给我发「重新获取公网地址」重试');
     }
