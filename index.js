@@ -1304,6 +1304,7 @@ export function apply(ctx) {
     } catch { return false; }
   };
   const guard = (req, res) => {
+    if (isProxyRequest(req)) { sendJson(res, 403, { ok: false, error: 'forbidden' }); return false; }
     if (!isLocalHost(req)) { sendJson(res, 403, { ok: false, error: 'forbidden' }); return false; }
     if (req.headers['sec-fetch-site'] === 'cross-site') { sendJson(res, 403, { ok: false, error: 'cross-site request refused' }); return false; }
     let rejected = true;
