@@ -209,13 +209,15 @@
     var timer=setInterval(function(){
       if (started) return;
       tries++;
+      if (tries>90) { clearInterval(timer); document.body.classList.remove('dsh-gate-active'); document.body.style.overflow=''; var oldOverlay=document.querySelector('.dsh-gate-overlay'); if(oldOverlay) oldOverlay.remove(); return; }
       var t=target(); var r=t&&t.getBoundingClientRect();
       if (!t || !r || !r.width) { if (tries>90) { clearInterval(timer); document.body.classList.remove('dsh-gate-active'); document.body.style.overflow=''; overlay.remove(); } return; }
       var key=[Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)].join(':');
       if (key===lastTargetKey) stableTries++; else { lastTargetKey=key; stableTries=0; }
       if (document.readyState !== 'complete') return;
+      if (!document.querySelector('[data-slot="conversation.composer.bar"]') || !document.querySelector('[data-slot="sidebar.brand.mark"]')) return;
       if (document.fonts && document.fonts.status !== 'loaded') { try { document.fonts.ready.then(function(){}); } catch(e) {} return; }
-      if (stableTries<4 && tries<60) return;
+      if (stableTries<6 && tries<70) return;
       started=true; clearInterval(timer);
       var tr=t.getBoundingClientRect(), wr=whale.getBoundingClientRect();
       var startW=wr.width, startH=startW*tr.height/tr.width;

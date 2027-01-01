@@ -1453,7 +1453,9 @@ export function apply(ctx) {
       let mode = 'local';
       if (isProxyRequest(req)) mode = String(req.headers['x-dsh-open-entry'] || '') || 'lan';
       const locked = mode === 'public' ? cfg.public.requireAuth === true : mode === 'lan' ? cfg.access.lan === true : mode === 'local' ? cfg.access.local === true : false;
-      const covered = mode === 'public' ? cfg.gate.public !== false : mode === 'lan' ? cfg.gate.lan !== false : mode === 'local' ? cfg.gate.local !== false : false;
+      let covered = mode === 'public' ? cfg.gate.public !== false : mode === 'lan' ? cfg.gate.lan !== false : mode === 'local' ? cfg.gate.local !== false : false;
+      // 本机未上锁时直接进入，不显示替换门禁，避免本机入口被遮罩挡住。
+      if (mode === 'local' && !locked) covered = false;
       const required = locked && covered;
       sendJson(res, 200, { required, covered, loginEnter: cfg.loginEnter === true, valid: hasGateCookie(req) });
     },
