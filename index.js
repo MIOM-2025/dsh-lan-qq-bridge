@@ -788,7 +788,9 @@ export function apply(ctx) {
   function injectBootGate(html) {
     const marker = '(globalThis.__DSH_BOOT_READY__ ??= Promise.withResolvers()).resolve()';
     if (!BOOT_GATE_JS || !html.includes(marker)) return html;
-    return html.replace(marker, () => BOOT_GATE_JS);
+    const pre = '<style id="dsh-gate-pre-css">html.dsh-gate-pre #root{visibility:hidden!important}html.dsh-gate-pre body>*:not(#root):not(script):not(style):not(link){visibility:hidden!important}</style><script>document.documentElement.classList.add(\'dsh-gate-pre\')</script>';
+    let out = html.replace('<head>', '<head>' + pre).replace(marker, () => BOOT_GATE_JS);
+    return out;
   }
   function safeNext(v) {
     const s = String(v || '/');

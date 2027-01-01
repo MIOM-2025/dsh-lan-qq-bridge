@@ -209,8 +209,9 @@
     Array.prototype.forEach.call(card.children, function(el){ el.style.display='none'; });
     root=document.createElement('div'); root.className='dsh-gate-root short'; root.innerHTML=html(); card.appendChild(root);
     document.body.classList.add('dsh-gate-active'); document.body.style.overflow='hidden';
-    bind(); applyInitial(); setTimeout(function(){ if(root) root.classList.add('settled'); },900); return true;
+    bind(); applyInitial(); revealRoot(); setTimeout(function(){ if(root) root.classList.add('settled'); },900); return true;
   }
+  function revealRoot(){ try { document.documentElement.classList.remove('dsh-gate-pre'); } catch(e) {} }
   function waitForBoot(){
     if (install()) return;
     var ob=new MutationObserver(function(){ if (install()) { ob.disconnect(); } });
@@ -218,6 +219,6 @@
   }
   fetch('/dsh-lan/gate-info',{headers:{'x-dsh-gate-info':'1'},credentials:'same-origin',cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
-    .then(function(d){ info=d||{required:false,valid:false}; if(info.required!==true){ ready.resolve(); return; } waitForBoot(); })
+    .then(function(d){ info=d||{required:false,valid:false}; if(info.required!==true){ revealRoot(); ready.resolve(); return; } waitForBoot(); })
     .catch(function(){ info={required:true,valid:false}; waitForBoot(); });
 })();
