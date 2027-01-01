@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
       background: 'transparent', color: C.primary, cursor: 'pointer', fontSize: 13,
     };
     const btnPrimary = Object.assign({}, btn, { background: C.brand, borderColor: C.brand, color: '#fff' });
+    const btnDisabled = Object.assign({}, btn, { opacity: 0.38, cursor: 'not-allowed' });
     const codeBox = {
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12,
       padding: '8px 10px', borderRadius: 8, background: C.bg2, wordBreak: 'break-all',
@@ -171,7 +172,9 @@ window.__ModuleLoader__.load({
       const qq = data.qq || {};
       const pub = data.public || {};
       const allLocked = pubRequireAuth && lanLock && localLock;
-      const url = lan.url || '';
+      const stripToken = function(u){ if (!u) return ''; try { const x = new URL(u); x.searchParams.delete('token'); return x.toString(); } catch { return u; } };
+      const url = !lan.url ? '' : (ignoreLan ? stripToken(lan.url) : lan.url);
+      const pubUrl = !pub.url ? '' : (ignorePublic ? stripToken(pub.url) : pub.url);
       const gwText = qq.gatewayOk ? '已连接' : (!qq.appId ? '未绑定' : (qq.gatewayError ? '未连接' : '连接中…'));
       const lastMsg = qq.lastMessageAt ? new Date(qq.lastMessageAt).toLocaleString() : '';
       const lastReply = qq.lastReplyAt ? new Date(qq.lastReplyAt).toLocaleString() : '';
@@ -189,7 +192,7 @@ window.__ModuleLoader__.load({
             h('div', { style: codeBox }, url),
             h('div', { style: row },
               h('button', { style: btnPrimary, onClick: () => doCopy(url, '已复制完整链接') }, '复制链接'),
-              h('button', { style: btn, onClick: () => doCopy(lan.token, '已复制 Token') }, '复制 Token')),
+              h('button', { style: ignoreLan ? btnDisabled : btn, disabled: ignoreLan, title: ignoreLan ? '已开启忽略 Token' : '', onClick: () => doCopy(lan.token, '已复制 Token') }, '复制 Token')),
             h('div', { style: { color: C.secondary, fontSize: 11.5 } },
               `局域网 IP ${lan.ip} · 端口 ${lan.port} · 转发到 ${lan.target || '本机 DSH'}`)),
 
@@ -222,7 +225,7 @@ window.__ModuleLoader__.load({
             ); })
           );
         })(),
-        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '忽略 Token：勾选后入口链接不需要再接 ?token=...，代理会自动用 DSH 启动令牌换取登录 Cookie；登录门禁和上锁仍然有效。未勾选时必须带正确 Token。'),
+        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '忽略 Token：勾选后入口链接不需要再接 ?token=...，Token 会隐藏、相关按钮置灰；代理会自动用 DSH 启动令牌换取登录 Cookie。登录门禁和上锁仍然有效。未勾选时必须带正确 Token，且局域网与公网使用同一个 Token。'),
         h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '本机上锁后，在这台手机上直接打开 DSH 也需要输入用户名和密码；请先确认凭据已记住。'),
         h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: loginEnter, onChange: (e) => setLoginEnter(e.target.checked) }), '登录即进入'),
         h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '作用于全部入口：勾选后登录成功直接加载 DSH，已登录设备刷新也直接进入；未勾选时停在“进入”按钮，需要手动点击。'),
@@ -266,15 +269,15 @@ window.__ModuleLoader__.load({
         pub.starting ? h('div', { style: { color: C.secondary, fontSize: 12 } }, '正在启动 Cloudflare 隧道…') : null,
         pub.url ? h(React.Fragment, null,
           h('div', { style: { fontSize: 12.5, color: C.secondary } }, '公网入口：'),
-          h('div', { style: codeBox }, pub.url),
+          h('div', { style: codeBox }, pubUrl),
           h('div', { style: row },
-            h('button', { style: btnPrimary, onClick: () => doCopy(pub.url, '已复制公网链接') }, '复制公网链接'),
-            h('button', { style: btn, onClick: () => doCopy(pub.token, '已复制公网 Token') }, '复制公网 Token'))) : null,
+            h('button', { style: btnPrimary, onClick: () => doCopy(pubUrl, '已复制公网链接') }, '复制公网链接'),
+            h('button', { style: ignorePublic ? btnDisabled : btn, disabled: ignorePublic, title: ignorePublic ? '已开启忽略 Token' : '', onClick: () => doCopy(pub.token, '已复制公网 Token') }, '复制公网 Token'))) : null,
         h('div', { style: { color: C.secondary, fontSize: 11.5 } },
-          `公网代理：127.0.0.1:${pub.port || '—'} · 隧道：${pub.provider || '—'} · 认证：${pub.requireAuth ? '用户名密码 + Token' : '仅 Token'} · cloudflared 随插件提供`),
+          `公网代理：127.0.0.1:${pub.port || '—'} · 隧道：${pub.provider || '—'} · 认证：${pub.requireAuth ? (ignorePublic ? '用户名密码' : '用户名密码 + Token') : (ignorePublic ? '无需 Token' : '仅 Token')} · cloudflared 随插件提供`),
         h('div', { style: row },
           h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { enabled: pubEnabled, requireAuth: pubRequireAuth }, '保存公网设置') }, busy === '保存公网设置' ? '保存中…' : (pubEnabled ? '保存并启动公网' : '保存公网设置')),
-          h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { resetToken: true }, '重置公网 Token') }, '重置公网 Token'),
+          h('button', { style: ignorePublic ? btnDisabled : btn, disabled: ignorePublic || busy !== '', title: ignorePublic ? '已开启忽略 Token' : '', onClick: () => post('/dsh-lan/public', { resetToken: true }, '重置公网 Token') }, '重置公网 Token'),
           h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/public/retry', {}, '重新获取公网地址') }, busy === '重新获取公网地址' ? '获取中…' : '重新获取公网地址'),
           h('button', { style: btn, onClick: () => refresh(false) }, '刷新')),
 

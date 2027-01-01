@@ -497,12 +497,12 @@ export function apply(ctx) {
       const lines = ['DSH 入口'];
       if (publicUrl) {
         lines.push(`公网地址：${publicUrl}`);
-        lines.push(`公网认证：用户名 ${cfg.public.username} + 密码（需要用户名密码时），另外 Token 已包含在链接里`);
+        lines.push(`公网认证：用户名 ${cfg.public.username} + 密码（需要用户名密码时）` + (cfg.ignoreToken.public ? '；无需 Token' : '；Token 已包含在链接里'));
       } else if (cfg.public.enabled) {
         lines.push('公网地址：当前公网地址未获取，请给我发「重新获取公网地址」重试');
       }
       lines.push('局域网地址：' + url);
-      lines.push(`局域网 Token：${token}`);
+      if (!cfg.ignoreToken.lan) lines.push(`局域网 Token：${token}`);
       lines.push('（公网链接由 Cloudflare/备用 SSH 临时隧道生成，重启后可能变化；如果公网地址失效，给我发「重新获取公网地址」会自动重新获取。）');
       return lines.join('\n');
     }
@@ -510,14 +510,14 @@ export function apply(ctx) {
     const lines = ['DSH 入口'];
     if (pubHost) {
       lines.push(`公网主机：${pubHost}`);
-      lines.push(`公网 Token：${cfg.public.token}`);
+      if (!cfg.ignoreToken.public) lines.push(`公网 Token：${cfg.public.token}`);
       lines.push(`公网认证：用户名 ${cfg.public.username} + 密码`);
     } else if (cfg.public.enabled) {
       lines.push('公网地址：当前公网地址未获取，请给我发「重新获取公网地址」重试');
     }
     lines.push('（发「重新获取公网地址」可以重新加载公网地址。）');
     lines.push(`局域网主机：${host}`);
-    lines.push(`局域网 Token：${token}`);
+    if (!cfg.ignoreToken.lan) lines.push(`局域网 Token：${token}`);
     lines.push('打开方式：浏览器地址栏输入 http 协议的主机 + /?token=...');
     return lines.join('\n');
   }
