@@ -1183,6 +1183,69 @@ export function apply(ctx) {
     state.public.provider = '';
   }
 
+  function startServeoFallback(port) {
+    return new Promise((resolve) => {
+      const proc = spawn('ssh', [
+        '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+        '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
+        '-R', '80:127.0.0.1:' + port, 'serveo.net',
+      ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      state.public.tunnel = proc;
+      state.public.provider = 'serveo';
+      state.public.url = '';
+      state.public.starting = true;
+      state.public.error = '';
+      let buffer = '';
+      const onData = (chunk) => {
+        if (state.public.tunnel !== proc) return;
+        buffer = (buffer + String(chunk)).slice(-30000);
+        const m = buffer.match(/https:\/\/[a-z0-9-]+\.serveousercontent\.com/i);
+        if (m) {
+          state.public.url = m[0].toLowerCase();
+          state.public.error = '';
+          state.public.starting = false;
+          try { console.log('[dsh-lan-qq] public entry (serveo fallback): ' + publicUrlOf()); } catch {}
+        }
+      };
+      proc.stdout.on('data', onData);
+      proc.stderr.on('data', onData);
+      const fallback = () => {
+        if (state.disposed || !cfg.public.enabled) { resolve(false); return; }
+        state.public.provider = '';
+        startSshFallback(port).then(resolve).catch(() => resolve(false));
+      };
+      proc.on('error', (err) => {
+        if (state.public.tunnel === proc) {
+          state.public.starting = false;
+          state.public.error = 'Serveo 隧道启动失败：' + String((err && err.message) || err);
+        }
+        fallback();
+      });
+      proc.on('exit', (code) => {
+        if (state.public.tunnel !== proc) { resolve(false); return; }
+        state.public.tunnel = null;
+        state.public.url = '';
+        state.public.starting = false;
+        if (state.disposed || !cfg.public.enabled) { resolve(false); return; }
+        state.public.error = 'Serveo 隧道退出（' + (code ?? '?') + '），尝试备用 SSH 隧道…';
+        fallback();
+      });
+      const timer = setTimeout(() => {
+        if (state.public.tunnel === proc && !state.public.url) {
+          state.public.starting = false;
+          state.public.error = 'Serveo 隧道启动超时，尝试备用 SSH 隧道…';
+          try { proc.kill('SIGTERM'); } catch {}
+        }
+      }, 30000);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      const check = setInterval(() => {
+        if (state.public.url) { clearInterval(check); resolve(true); }
+        if (state.public.tunnel !== proc) { clearInterval(check); resolve(false); }
+      }, 500);
+      if (check && typeof check.unref === 'function') check.unref();
+    });
+  }
+
   function startSshFallback(port) {
     return new Promise((resolve) => {
       const proc = spawn('ssh', [
@@ -1291,7 +1354,7 @@ export function apply(ctx) {
           state.public.tunnel = null;
           if (!state.disposed && cfg.public.enabled) {
             state.public.provider = '';
-            startSshFallback(state.public.port).catch(() => {});
+            startServeoFallback(state.public.port).catch(() => {});
           }
         }
       });
@@ -1303,7 +1366,7 @@ export function apply(ctx) {
         if (!state.disposed && cfg.public.enabled) {
           state.public.error = 'Cloudflare 隧道退出（' + (code ?? '?') + '），尝试备用 SSH 隧道…';
           state.public.provider = '';
-          startSshFallback(state.public.port).then((ok) => {
+          startServeoFallback(state.public.port).then((ok) => {
             if (!ok && !state.public.error) state.public.error = 'Cloudflare 与备用 SSH 隧道都未能启动';
           });
         }
