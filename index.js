@@ -148,7 +148,6 @@ function loadConfig() {
     };
     cfg.accounts = normalizeAccounts(raw.accounts, cfg.public);
     syncPublicAccount(cfg);
-    cfg.gate = { lan: cfg.access.lan === true, local: cfg.access.local === true, public: cfg.public.requireAuth === true };
     return cfg;
   } catch {
     return { token: '', secretFallback: '', access: { lan: true, local: false, proxySecret: '' }, gate: { lan: true, local: true, public: true }, loginEnter: false, devices: [], accounts: normalizeAccounts(null, { username: 'dsh' }), qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
@@ -222,7 +221,6 @@ export function apply(ctx) {
   if (!Array.isArray(cfg.devices)) cfg.devices = [];
   cfg.accounts = normalizeAccounts(cfg.accounts, cfg.public);
   syncPublicAccount(cfg);
-  cfg.gate = { lan: cfg.access.lan === true, local: cfg.access.local === true, public: cfg.public.requireAuth === true };
   keepOneDevicePerAccount(cfg);
   if (!cfg.public.token) {
     cfg.public.token = randomBytes(18).toString('base64url');
@@ -999,7 +997,7 @@ export function apply(ctx) {
       return 'dsh-lan-public-auth=' + cookieValue() + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' + (secureCookie ? '; Secure' : '');
     }
     function gateRequired() {
-      return publicMode ? cfg.public.requireAuth === true : cfg.access.lan === true;
+      return publicMode ? (cfg.public.requireAuth === true && cfg.gate.public !== false) : (cfg.access.lan === true && cfg.gate.lan !== false);
     }
     function bootGatePath(p) {
       return p === '/' || p === '/index.html' || p.startsWith('/assets/') || p.startsWith('/plugins/')
@@ -1192,7 +1190,7 @@ export function apply(ctx) {
     stopPublic();
     if (!cfg.public.enabled) { state.public.error = ''; return; }
     if (!state.ip) { state.public.error = '未找到局域网 IPv4 地址，无法启动公网隧道'; return; }
-    if (cfg.public.requireAuth && !cfg.public.passwordHash) {
+    if (cfg.public.requireAuth && cfg.gate.public !== false && !cfg.public.passwordHash) {
       state.public.error = '请先设置公网用户名和密码，或关闭“需要用户名密码”';
       return;
     }
@@ -1352,7 +1350,7 @@ export function apply(ctx) {
         }
         syncPublicAccount(cfg);
         if (body.resetToken === true) cfg.public.token = randomBytes(18).toString('base64url');
-        if (cfg.public.enabled && cfg.public.requireAuth && !cfg.public.passwordHash) {
+        if (cfg.public.enabled && cfg.public.requireAuth && cfg.gate.public !== false && !cfg.public.passwordHash) {
           sendJson(res, 400, { ok: false, error: '启用公网前请先设置用户名和密码' });
           return;
         }
@@ -1454,8 +1452,9 @@ export function apply(ctx) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
       let mode = 'local';
       if (isProxyRequest(req)) mode = String(req.headers['x-dsh-open-entry'] || '') || 'lan';
-      const required = mode === 'public' ? cfg.public.requireAuth === true : mode === 'lan' ? cfg.access.lan === true : mode === 'local' ? cfg.access.local === true : false;
+      const locked = mode === 'public' ? cfg.public.requireAuth === true : mode === 'lan' ? cfg.access.lan === true : mode === 'local' ? cfg.access.local === true : false;
       const covered = mode === 'public' ? cfg.gate.public !== false : mode === 'lan' ? cfg.gate.lan !== false : mode === 'local' ? cfg.gate.local !== false : false;
+      const required = locked && covered;
       sendJson(res, 200, { required, covered, loginEnter: cfg.loginEnter === true, valid: hasGateCookie(req) });
     },
   }));
@@ -1530,8 +1529,12 @@ export function apply(ctx) {
           public: typeof body.public === 'boolean' ? body.public : cfg.public.requireAuth === true,
           local: typeof body.local === 'boolean' ? body.local : cfg.access.local === true,
         };
-        const cover = { lan: next.lan, local: next.local, public: next.public };
-        if ((next.lan || next.public || next.local) && !cfg.public.passwordHash) {
+        const cover = {
+          lan: body.cover && typeof body.cover.lan === 'boolean' ? body.cover.lan : cfg.gate.lan !== false,
+          local: body.cover && typeof body.cover.local === 'boolean' ? body.cover.local : cfg.gate.local !== false,
+          public: body.cover && typeof body.cover.public === 'boolean' ? body.cover.public : cfg.gate.public !== false,
+        };
+        if (((next.lan && cover.lan) || (next.public && cover.public) || (next.local && cover.local)) && !cfg.public.passwordHash) {
           sendJson(res, 400, { ok: false, error: '开启任何入口锁之前，请先设置用户名和密码' });
           return;
         }
@@ -1612,7 +1615,7 @@ export function apply(ctx) {
   if (typeof connection.requestRejection === 'function') {
     const originalRequestRejection = connection.requestRejection.bind(connection);
     connection.requestRejection = function (req) {
-      if (cfg.access.local && !isProxyRequest(req) && !hasGateCookie(req)) return 401;
+      if (cfg.access.local && cfg.gate.local !== false && !isProxyRequest(req) && !hasGateCookie(req)) return 401;
       return originalRequestRejection(req);
     };
     ctx.effect(() => () => { connection.requestRejection = originalRequestRejection; });

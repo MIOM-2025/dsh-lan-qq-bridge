@@ -235,9 +235,8 @@
   }
   function applyInitial(){
     saved=read();
-    var locked=info.required===true, covered=info.covered===true, loginEnter=info.loginEnter===true;
-    if (!locked && !covered) { stage='closed'; return; }
-    if (!locked) { setFreeEnterMode(); if (loginEnter) autoEnterSoon(); return; }
+    var locked=info.required===true, loginEnter=info.loginEnter===true;
+    if (!locked) { stage='closed'; return; }
     if (info.valid===true && loginEnter) { setFreeEnterMode(); autoEnterSoon(); return; }
     if (info.valid===true) revokeCurrent();
     if (saved && typeof saved.password==='string' && saved.auto===true && info.valid===true) {
@@ -266,6 +265,6 @@
   }
   fetch('/dsh-lan/gate-info',{headers:{'x-dsh-gate-info':'1'},credentials:'same-origin',cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
-    .then(function(d){ info=d||{required:false,covered:false,loginEnter:false,valid:false}; if(info.required!==true && info.covered!==true){ revealRoot(); ready.resolve(); return; } waitForBoot(); })
+    .then(function(d){ info=d||{required:false,covered:false,loginEnter:false,valid:false}; if(info.required!==true){ revealRoot(); ready.resolve(); return; } waitForBoot(); })
     .catch(function(){ info={required:true,covered:true,loginEnter:false,valid:false}; waitForBoot(); });
 })();
