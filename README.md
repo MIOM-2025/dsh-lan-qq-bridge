@@ -106,6 +106,15 @@
 
 > 用户消息都做 **被动回复**；DSH 每次重新启动完成配置后，会再向最近一次 QQ 会话发送一条“DSH 已重启 + 入口”通知。入口回复和启动通知都不包含用户名、密码或密码哈希。参考：[消息收发概述](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html)。
 
+## 公网隧道提供方
+
+插件内置的优先级为 **Cloudflare → Serveo → localhost.run**。
+
+- **Cloudflare**：`vendor/cloudflared-linux-arm64` 随插件安装，卸载时随插件目录一起删除；隧道进程随插件停止。
+- **Serveo**：第三方 SSH 隧道服务，不需要安装额外程序；使用系统已有的 `ssh` 客户端，连接 `serveo.net`，无需账号即可获得随机域名。
+- **localhost.run**：第三方 SSH 隧道服务，同样使用系统 `ssh`，无需额外安装。
+- 三个提供方的代码、启动与清理逻辑都在插件内；插件停用/卸载时会结束当前隧道进程。系统 `ssh` 是系统组件，不随插件卸载，也不需要为插件单独安装。
+
 ## 使用
 
 1. 打开 DSH Web 的「设置 → DSH 开放网关」，确认手机已连 Wi-Fi，可复制链接或 Token。
