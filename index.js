@@ -961,6 +961,7 @@ export function apply(ctx) {
     if (!launchToken) { state.error = '无法取得 DSH 启动令牌'; return null; }
 
     function ignoreTokenOn() { return publicMode ? cfg.ignoreToken.public === true : cfg.ignoreToken.lan === true; }
+    function hasDshAuthCookie(req) { return /(?:^|;\s*)dsh-auth-/.test(String(req.headers.cookie || '')); }
     function gateOf(rawUrl) {
       try {
         const u = new URL(rawUrl || '/', 'http://lan.invalid');
@@ -1028,7 +1029,11 @@ export function apply(ctx) {
       const gate = gateOf(req.url);
       if (!gate.ok) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Invalid token'); return; }
       let reqUrl = req.url || '/';
-      const shouldInject = gate.hasToken || (ignoreTokenOn() && (gate.pathname === '/' || gate.pathname === ''));
+      const dshAuthed = hasDshAuthCookie(req);
+      const rootPath = gate.pathname === '/' || gate.pathname === '';
+      const shouldInject = gate.hasToken
+        ? (!ignoreTokenOn() || !dshAuthed)
+        : (ignoreTokenOn() && rootPath && !dshAuthed);
       if (shouldInject) {
         if (gate.pathname !== '/') { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Token is only accepted at /'); return; }
         const u = new URL(reqUrl, 'http://lan.invalid');
