@@ -55,10 +55,65 @@ function verifyPassword(password, salt, hash) {
   } catch { return false; }
 }
 
+
+function newAccountId() { return randomBytes(12).toString('base64url'); }
+function normalizeAccounts(raw, pub) {
+  let list = Array.isArray(raw) ? raw.filter((a) => a && typeof a.username === 'string').map((a) => ({
+    id: typeof a.id === 'string' && a.id ? a.id : newAccountId(),
+    username: String(a.username || '').trim(),
+    passwordSalt: typeof a.passwordSalt === 'string' ? a.passwordSalt : '',
+    passwordHash: typeof a.passwordHash === 'string' ? a.passwordHash : '',
+    createdAt: Number(a.createdAt) || Date.now(),
+    updatedAt: Number(a.updatedAt) || Number(a.createdAt) || Date.now(),
+    default: a.default === true,
+  })).filter((a) => a.username) : [];
+  if (!list.length) {
+    list = [{
+      id: 'default',
+      username: (pub && pub.username) || 'dsh',
+      passwordSalt: (pub && pub.passwordSalt) || '',
+      passwordHash: (pub && pub.passwordHash) || '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      default: true,
+    }];
+  }
+  const ids = new Set();
+  list = list.filter((a) => (ids.has(a.id) ? false : (ids.add(a.id), true)));
+  let def = list.findIndex((a) => a.default === true);
+  if (def < 0) def = 0;
+  list.forEach((a, i) => { a.default = i === def; });
+  return list;
+}
+function defaultAccount(cfg) { return cfg.accounts.find((a) => a.default === true) || cfg.accounts[0]; }
+function syncPublicAccount(cfg) {
+  const a = defaultAccount(cfg);
+  if (!a) return;
+  cfg.public.username = a.username;
+  cfg.public.passwordSalt = a.passwordSalt;
+  cfg.public.passwordHash = a.passwordHash;
+}
+function findAccountByName(cfg, name) {
+  const n = String(name || '').trim();
+  return cfg.accounts.find((a) => a.username === n) || null;
+}
+function findAccountById(cfg, id) { return cfg.accounts.find((a) => a.id === id) || null; }
+function keepOneDevicePerAccount(cfg) {
+  const defaultId = defaultAccount(cfg) ? defaultAccount(cfg).id : 'default';
+  const sorted = cfg.devices.slice().sort((a, b) => Number(b.lastSeen || b.createdAt || 0) - Number(a.lastSeen || a.createdAt || 0));
+  const seen = new Set();
+  cfg.devices = sorted.filter((d) => {
+    const aid = d.accountId || defaultId;
+    if (!d.accountId) d.accountId = defaultId;
+    if (seen.has(aid)) return false;
+    seen.add(aid); return true;
+  });
+}
+
 function loadConfig() {
   try {
     const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-    return {
+    const cfg = {
       token: typeof raw.token === 'string' && raw.token.length >= 16 ? raw.token : '',
       secretFallback: typeof raw.secretFallback === 'string' ? raw.secretFallback : '',
       access: {
@@ -67,6 +122,7 @@ function loadConfig() {
         proxySecret: typeof raw.access?.proxySecret === 'string' ? raw.access.proxySecret : '',
       },
       devices: Array.isArray(raw.devices) ? raw.devices.filter((d) => d && typeof d.id === 'string') : [],
+      accounts: [],
       qq: {
         appId: typeof raw.qq?.appId === 'string' ? raw.qq.appId : '',
         lastMessageAt: Number(raw.qq?.lastMessageAt) || 0,
@@ -84,8 +140,11 @@ function loadConfig() {
         token: typeof raw.public?.token === 'string' && raw.public.token.length >= 16 ? raw.public.token : '',
       },
     };
+    cfg.accounts = normalizeAccounts(raw.accounts, cfg.public);
+    syncPublicAccount(cfg);
+    return cfg;
   } catch {
-    return { token: '', secretFallback: '', access: { lan: false, local: false, proxySecret: '' }, devices: [], qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
+    return { token: '', secretFallback: '', access: { lan: false, local: false, proxySecret: '' }, devices: [], accounts: normalizeAccounts(null, { username: 'dsh' }), qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
   }
 }
 
@@ -153,10 +212,13 @@ export function apply(ctx) {
   if (!cfg.access) cfg.access = { lan: false, local: false, proxySecret: '' };
   if (!cfg.access.proxySecret) cfg.access.proxySecret = randomBytes(32).toString('base64url');
   if (!Array.isArray(cfg.devices)) cfg.devices = [];
+  cfg.accounts = normalizeAccounts(cfg.accounts, cfg.public);
+  syncPublicAccount(cfg);
+  keepOneDevicePerAccount(cfg);
   if (!cfg.public.token) {
     cfg.public.token = randomBytes(18).toString('base64url');
-    saveConfig(cfg);
   }
+  saveConfig(cfg);
   const webServer = ctx.webServer;
   const connection = ctx.connection;
   let credentials;
@@ -307,11 +369,21 @@ export function apply(ctx) {
         public: cfg.public.requireAuth === true,
         local: cfg.access.local === true,
       },
+      accounts: cfg.accounts.map((a) => ({
+        id: a.id,
+        username: a.username,
+        default: a.default === true,
+        hasPassword: Boolean(a.passwordHash),
+        createdAt: Number(a.createdAt || 0),
+        updatedAt: Number(a.updatedAt || 0),
+      })),
       devices: cfg.devices.slice().sort((a, b) => Number(b.lastSeen || b.createdAt || 0) - Number(a.lastSeen || a.createdAt || 0)).map((d) => ({
         id: d.id,
         createdAt: Number(d.createdAt || 0),
         lastSeen: Number(d.lastSeen || d.createdAt || 0),
         auto: d.auto === true,
+        accountId: String(d.accountId || ''),
+        account: (findAccountById(cfg, d.accountId) || {}).username || '',
         ip: String(d.ip || ''),
         ua: String(d.ua || ''),
       })),
@@ -818,13 +890,16 @@ export function apply(ctx) {
     const form = await readForm(req);
     const next = safeNext(form.next);
     const wantsJson = String(req.headers['x-dsh-gate-json'] || '') === '1';
-    if (String(form.username || '') === cfg.public.username && verifyPassword(String(form.password || ''), cfg.public.passwordSalt, cfg.public.passwordHash)) {
+    const account = findAccountByName(cfg, form.username);
+    if (account && verifyPassword(String(form.password || ''), account.passwordSalt, account.passwordHash)) {
       const persistent = form.auto === '1';
       const id = randomBytes(18).toString('base64url');
       const now = Date.now();
       pruneDevices();
+      cfg.devices = cfg.devices.filter((d) => d.accountId !== account.id);
       cfg.devices.push({
         id,
+        accountId: account.id,
         createdAt: now,
         lastSeen: now,
         auto: persistent,
@@ -877,7 +952,8 @@ export function apply(ctx) {
     }
 
     function cookieValue() {
-      return createHmac('sha256', cfg.public.token).update('dsh-public:' + cfg.public.username + ':' + cfg.public.passwordHash).digest('base64url');
+      const a = defaultAccount(cfg);
+      return createHmac('sha256', cfg.public.token).update('dsh-public:' + (a ? a.username : '') + ':' + (a ? a.passwordHash : '')).digest('base64url');
     }
     function hasAuthCookie(req) {
       try {
@@ -903,7 +979,8 @@ export function apply(ctx) {
         if (idx < 0) return false;
         const user = raw.slice(0, idx);
         const pass = raw.slice(idx + 1);
-        return user === cfg.public.username && verifyPassword(pass, cfg.public.passwordSalt, cfg.public.passwordHash);
+        const a = findAccountByName(cfg, user);
+        return Boolean(a) && verifyPassword(pass, a.passwordSalt, a.passwordHash);
       } catch { return false; }
     }
     function authCookieHeader() {
@@ -1251,15 +1328,18 @@ export function apply(ctx) {
         const body = await readJson(req);
         if (typeof body.enabled === 'boolean') cfg.public.enabled = body.enabled;
         if (typeof body.requireAuth === 'boolean') cfg.public.requireAuth = body.requireAuth;
+        const dflt = defaultAccount(cfg);
         if (typeof body.username === 'string') {
           const name = body.username.trim();
-          if (name) cfg.public.username = name;
+          if (name && dflt && !cfg.accounts.some((a) => a.id !== dflt.id && a.username === name)) { dflt.username = name; dflt.updatedAt = Date.now(); }
         }
-        if (typeof body.password === 'string' && body.password !== '') {
+        if (typeof body.password === 'string' && body.password !== '' && dflt) {
           const hashed = hashPassword(body.password);
-          cfg.public.passwordSalt = hashed.salt;
-          cfg.public.passwordHash = hashed.hash;
+          dflt.passwordSalt = hashed.salt;
+          dflt.passwordHash = hashed.hash;
+          dflt.updatedAt = Date.now();
         }
+        syncPublicAccount(cfg);
         if (body.resetToken === true) cfg.public.token = randomBytes(18).toString('base64url');
         if (cfg.public.enabled && cfg.public.requireAuth && !cfg.public.passwordHash) {
           sendJson(res, 400, { ok: false, error: '启用公网前请先设置用户名和密码' });
@@ -1267,6 +1347,66 @@ export function apply(ctx) {
         }
         saveConfig(cfg);
         await restartPublic();
+        const view = stateView();
+        view.secretSet = Boolean(await getSecret());
+        sendJson(res, 200, view);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: String((err && err.message) || err) });
+      }
+    },
+  }));
+
+  ctx.effect(() => webServer.register({
+    kind: 'exact', path: '/dsh-lan/accounts',
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      try {
+        const body = await readJson(req);
+        const action = String(body.action || '');
+        if (action === 'add') {
+          const name = String(body.username || '').trim();
+          if (!name) { sendJson(res, 400, { ok: false, error: '请输入账户名' }); return; }
+          if (findAccountByName(cfg, name)) { sendJson(res, 400, { ok: false, error: '账户名已存在' }); return; }
+          if (typeof body.password !== 'string' || body.password === '') { sendJson(res, 400, { ok: false, error: '请输入密码' }); return; }
+          const hashed = hashPassword(body.password);
+          const now = Date.now();
+          cfg.accounts.push({ id: newAccountId(), username: name, passwordSalt: hashed.salt, passwordHash: hashed.hash, createdAt: now, updatedAt: now, default: false });
+          saveConfig(cfg);
+        } else if (action === 'update') {
+          const a = findAccountById(cfg, String(body.id || ''));
+          if (!a) { sendJson(res, 404, { ok: false, error: '账户不存在' }); return; }
+          if (body.username !== undefined) {
+            const name = String(body.username || '').trim();
+            if (!name) { sendJson(res, 400, { ok: false, error: '账户名不能为空' }); return; }
+            if (cfg.accounts.some((x) => x.id !== a.id && x.username === name)) { sendJson(res, 400, { ok: false, error: '账户名已存在' }); return; }
+            a.username = name;
+          }
+          if (typeof body.password === 'string' && body.password !== '') {
+            const hashed = hashPassword(body.password); a.passwordSalt = hashed.salt; a.passwordHash = hashed.hash;
+          }
+          a.updatedAt = Date.now();
+          syncPublicAccount(cfg);
+          saveConfig(cfg);
+        } else if (action === 'remove') {
+          const id = String(body.id || '');
+          if (cfg.accounts.length <= 1) { sendJson(res, 400, { ok: false, error: '至少保留一个账户' }); return; }
+          const target = findAccountById(cfg, id);
+          if (!target) { sendJson(res, 404, { ok: false, error: '账户不存在' }); return; }
+          cfg.accounts = cfg.accounts.filter((a) => a.id !== id);
+          cfg.devices = cfg.devices.filter((d) => d.accountId !== id);
+          if (target.default) { cfg.accounts[0].default = true; }
+          syncPublicAccount(cfg);
+          saveConfig(cfg);
+        } else if (action === 'default') {
+          const target = findAccountById(cfg, String(body.id || ''));
+          if (!target) { sendJson(res, 404, { ok: false, error: '账户不存在' }); return; }
+          cfg.accounts.forEach((a) => { a.default = a.id === target.id; });
+          syncPublicAccount(cfg);
+          saveConfig(cfg);
+        } else {
+          sendJson(res, 400, { ok: false, error: 'unknown action' }); return;
+        }
         const view = stateView();
         view.secretSet = Boolean(await getSecret());
         sendJson(res, 200, view);

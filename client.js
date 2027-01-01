@@ -68,6 +68,8 @@ window.__ModuleLoader__.load({
       const [localLock, setLocalLock] = useState(false);
       const [pubUser, setPubUser] = useState('');
       const [pubPassword, setPubPassword] = useState('');
+      const [accName, setAccName] = useState('');
+      const [accPassword, setAccPassword] = useState('');
       const [busy, setBusy] = useState('');
       const [notice, setNotice] = useState('');
       const [copied, setCopied] = useState('');
@@ -127,6 +129,7 @@ window.__ModuleLoader__.load({
           if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
           if (payload && payload.appSecret !== undefined) setSecret('');
           if (payload && payload.password !== undefined) setPubPassword('');
+          if (path === '/dsh-lan/accounts') { setAccName(''); setAccPassword(''); }
           if (path === '/dsh-lan/reconnect') setNotice(label + '已执行');
           else setNotice(label + '成功');
           if (path === '/dsh-lan/qq' || path === '/dsh-lan/reconnect') setTimeout(() => refresh(false), 1800);
@@ -188,10 +191,27 @@ window.__ModuleLoader__.load({
         h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock }, '保存访问锁') }, busy === '保存访问锁' ? '保存中…' : '保存访问锁')),
 
         h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
+        h('div', { style: { fontSize: 15, fontWeight: 600 } }, '登录账户'),
+        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '默认保留一个账户，也可以添加多个。每个账户同一时间只能登录一台设备；新设备登录会让该账户之前的设备下线。'),
+        ...(Array.isArray(data.accounts) ? data.accounts : []).map((a) => h('div', { key: a.id, style: { border: '1px solid ' + C.border, borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 } },
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 } },
+            h('div', { style: { fontSize: 12.5, fontWeight: 600 } }, a.username, a.default ? ' · 默认' : ''),
+            h('span', { style: { fontSize: 11, color: C.secondary } }, a.hasPassword ? '已设密码' : '未设密码')),
+          h('div', { style: row },
+            a.default ? null : h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/accounts', { action: 'default', id: a.id }, '设为默认账户') }, '设为默认'),
+            h('button', { style: btn, disabled: busy !== '', onClick: () => { const v = window.prompt('输入账户 ' + a.username + ' 的新密码'); if (v) post('/dsh-lan/accounts', { action: 'update', id: a.id, password: v }, '修改账户密码'); } }, '改密码'),
+            h('button', { style: btn, disabled: busy !== '', onClick: () => { const v = window.prompt('输入新的账户名', a.username); if (v && v.trim()) post('/dsh-lan/accounts', { action: 'update', id: a.id, username: v }, '修改账户名'); } }, '改名'),
+            data.accounts.length > 1 ? h('button', { style: btn, disabled: busy !== '', onClick: () => { if (window.confirm('删除账户 ' + a.username + '？该账户当前登录设备也会下线。')) post('/dsh-lan/accounts', { action: 'remove', id: a.id }, '删除账户'); } }, '删除') : null))),
+        h('div', { style: row },
+          h('input', { style: Object.assign({}, input, { flex: '1 1 130px', width: 'auto' }), value: accName, placeholder: '新增账户名', onChange: (e) => setAccName(e.target.value) }),
+          h('input', { style: Object.assign({}, input, { flex: '1 1 130px', width: 'auto' }), type: 'password', value: accPassword, placeholder: '新增账户密码', onChange: (e) => setAccPassword(e.target.value) }),
+          h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/accounts', { action: 'add', username: accName, password: accPassword }, '添加账户') }, busy === '添加账户' ? '添加中…' : '添加账户')),
+
+        h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '登录的设备'),
         h('div', { style: { color: C.secondary, fontSize: 11.5 } }, '取消某个设备的登录后，该设备刷新就需要重新登录；浏览器里勾选的“记住密码”是否保留由该设备决定。'),
         ...(Array.isArray(data.devices) && data.devices.length ? data.devices.map((d) => h('div', { key: d.id, style: { border: '1px solid ' + C.border, borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 } },
-          h('div', { style: { fontSize: 12.5, fontWeight: 600 } }, (d.ua ? String(d.ua).slice(0, 72) : '未知设备') + (d.auto ? ' · 自动登录' : '')),
+          h('div', { style: { fontSize: 12.5, fontWeight: 600 } }, (d.account ? '账户 ' + d.account + ' · ' : '') + (d.ua ? String(d.ua).slice(0, 72) : '未知设备') + (d.auto ? ' · 自动登录' : '')),
           h('div', { style: { fontSize: 11, color: C.secondary } }, '最近：' + new Date(Number(d.lastSeen || d.createdAt || 0)).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) + (d.ip ? ' · ' + d.ip : '')),
           h('div', { style: { display: 'flex', justifyContent: 'flex-end' } }, h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/devices/revoke', { id: d.id }, '取消登录设备') }, busy === '取消登录设备' ? '取消中…' : '取消登录设备'))
         )) : [h('div', { key: 'none', style: { color: C.secondary, fontSize: 12 } }, '暂无登录设备')]),
@@ -204,10 +224,6 @@ window.__ModuleLoader__.load({
         h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } },
           h('input', { type: 'checkbox', checked: pubEnabled, onChange: (e) => setPubEnabled(e.target.checked) }),
           '启用公网访问'),
-        h(Field, { label: '登录用户名', hint: pub.hasUsername ? '已设置；留空表示不修改' : '设置后才能开启访问锁' },
-          h('input', { style: input, value: pubUser, placeholder: '输入新的用户名', onChange: (e) => setPubUser(e.target.value) })),
-        h(Field, { label: '登录密码', hint: pub.hasPassword ? '已设置；留空表示不修改' : '设置后才能开启访问锁' },
-          h('input', { style: input, type: 'password', value: pubPassword, placeholder: pub.hasPassword ? '已设置（留空不变）' : '设置登录密码', onChange: (e) => setPubPassword(e.target.value) })),
         pub.error ? h('div', { style: { color: C.err, fontSize: 12, wordBreak: 'break-all' } }, pub.error) : null,
         pub.starting ? h('div', { style: { color: C.secondary, fontSize: 12 } }, '正在启动 Cloudflare 隧道…') : null,
         pub.url ? h(React.Fragment, null,
@@ -219,7 +235,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { color: C.secondary, fontSize: 11.5 } },
           `公网代理：127.0.0.1:${pub.port || '—'} · 隧道：${pub.provider || '—'} · 认证：${pub.requireAuth ? '用户名密码 + Token' : '仅 Token'} · cloudflared 随插件提供`),
         h('div', { style: row },
-          h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { enabled: pubEnabled, requireAuth: pubRequireAuth, username: pubUser, password: pubPassword || undefined }, '保存公网设置') }, busy === '保存公网设置' ? '保存中…' : (pubEnabled ? '保存并启动公网' : '保存公网设置')),
+          h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { enabled: pubEnabled, requireAuth: pubRequireAuth }, '保存公网设置') }, busy === '保存公网设置' ? '保存中…' : (pubEnabled ? '保存并启动公网' : '保存公网设置')),
           h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/public', { resetToken: true }, '重置公网 Token') }, '重置公网 Token'),
           h('button', { style: btn, disabled: busy !== '', onClick: () => post('/dsh-lan/public/retry', {}, '重新获取公网地址') }, busy === '重新获取公网地址' ? '获取中…' : '重新获取公网地址'),
           h('button', { style: btn, onClick: () => refresh(false) }, '刷新')),
