@@ -117,10 +117,16 @@ function loadConfig() {
       token: typeof raw.token === 'string' && raw.token.length >= 16 ? raw.token : '',
       secretFallback: typeof raw.secretFallback === 'string' ? raw.secretFallback : '',
       access: {
-        lan: raw.access?.lan === true,
+        lan: raw.access?.lan !== false,
         local: raw.access?.local === true,
         proxySecret: typeof raw.access?.proxySecret === 'string' ? raw.access.proxySecret : '',
       },
+      gate: {
+        lan: raw.gate?.lan !== false,
+        local: raw.gate?.local !== false,
+        public: raw.gate?.public !== false,
+      },
+      loginEnter: raw.loginEnter === true,
       devices: Array.isArray(raw.devices) ? raw.devices.filter((d) => d && typeof d.id === 'string') : [],
       accounts: [],
       qq: {
@@ -144,7 +150,7 @@ function loadConfig() {
     syncPublicAccount(cfg);
     return cfg;
   } catch {
-    return { token: '', secretFallback: '', access: { lan: false, local: false, proxySecret: '' }, devices: [], accounts: normalizeAccounts(null, { username: 'dsh' }), qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
+    return { token: '', secretFallback: '', access: { lan: true, local: false, proxySecret: '' }, gate: { lan: true, local: true, public: true }, loginEnter: false, devices: [], accounts: normalizeAccounts(null, { username: 'dsh' }), qq: { appId: '', lastMessageAt: 0, lastReplyAt: 0, lastReplyOk: false, lastError: '', lastTargetPath: '' }, public: { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' } };
   }
 }
 
@@ -209,7 +215,8 @@ export function apply(ctx) {
     saveConfig(cfg);
   }
   if (!cfg.public) cfg.public = { enabled: false, requireAuth: true, username: 'dsh', passwordSalt: '', passwordHash: '', token: '' };
-  if (!cfg.access) cfg.access = { lan: false, local: false, proxySecret: '' };
+  if (!cfg.access) cfg.access = { lan: true, local: false, proxySecret: '' };
+  if (!cfg.gate) cfg.gate = { lan: true, local: true, public: true };
   if (!cfg.access.proxySecret) cfg.access.proxySecret = randomBytes(32).toString('base64url');
   if (!Array.isArray(cfg.devices)) cfg.devices = [];
   cfg.accounts = normalizeAccounts(cfg.accounts, cfg.public);
@@ -369,6 +376,8 @@ export function apply(ctx) {
         public: cfg.public.requireAuth === true,
         local: cfg.access.local === true,
       },
+      gate: { lan: cfg.gate.lan !== false, local: cfg.gate.local !== false, public: cfg.gate.public !== false },
+      loginEnter: cfg.loginEnter === true,
       accounts: cfg.accounts.map((a) => ({
         id: a.id,
         username: a.username,
@@ -1444,7 +1453,8 @@ export function apply(ctx) {
       let mode = 'local';
       if (isProxyRequest(req)) mode = String(req.headers['x-dsh-open-entry'] || '') || 'lan';
       const required = mode === 'public' ? cfg.public.requireAuth === true : mode === 'lan' ? cfg.access.lan === true : mode === 'local' ? cfg.access.local === true : false;
-      sendJson(res, 200, { required, valid: hasGateCookie(req) });
+      const covered = mode === 'public' ? cfg.gate.public !== false : mode === 'lan' ? cfg.gate.lan !== false : mode === 'local' ? cfg.gate.local !== false : false;
+      sendJson(res, 200, { required, covered, loginEnter: cfg.loginEnter === true, valid: hasGateCookie(req) });
     },
   }));
 
@@ -1518,6 +1528,11 @@ export function apply(ctx) {
           public: typeof body.public === 'boolean' ? body.public : cfg.public.requireAuth === true,
           local: typeof body.local === 'boolean' ? body.local : cfg.access.local === true,
         };
+        const cover = {
+          lan: body.cover && typeof body.cover.lan === 'boolean' ? body.cover.lan : cfg.gate.lan !== false,
+          local: body.cover && typeof body.cover.local === 'boolean' ? body.cover.local : cfg.gate.local !== false,
+          public: body.cover && typeof body.cover.public === 'boolean' ? body.cover.public : cfg.gate.public !== false,
+        };
         if ((next.lan || next.public || next.local) && !cfg.public.passwordHash) {
           sendJson(res, 400, { ok: false, error: '开启任何入口锁之前，请先设置用户名和密码' });
           return;
@@ -1525,6 +1540,10 @@ export function apply(ctx) {
         cfg.access.lan = next.lan;
         cfg.access.local = next.local;
         cfg.public.requireAuth = next.public;
+        cfg.gate.lan = cover.lan;
+        cfg.gate.local = cover.local;
+        cfg.gate.public = cover.public;
+        if (typeof body.loginEnter === 'boolean') cfg.loginEnter = body.loginEnter;
         saveConfig(cfg);
         const view = stateView();
         view.secretSet = Boolean(await getSecret());

@@ -66,6 +66,10 @@ window.__ModuleLoader__.load({
       const [pubRequireAuth, setPubRequireAuth] = useState(true);
       const [lanLock, setLanLock] = useState(false);
       const [localLock, setLocalLock] = useState(false);
+      const [coverLan, setCoverLan] = useState(true);
+      const [coverLocal, setCoverLocal] = useState(true);
+      const [coverPublic, setCoverPublic] = useState(true);
+      const [loginEnter, setLoginEnter] = useState(false);
       const [pubUser, setPubUser] = useState('');
       const [pubPassword, setPubPassword] = useState('');
       const [accName, setAccName] = useState('');
@@ -83,6 +87,10 @@ window.__ModuleLoader__.load({
           setPubRequireAuth(j.locks ? j.locks.public === true : j.public?.requireAuth !== false);
           setLanLock(j.locks ? j.locks.lan === true : false);
           setLocalLock(j.locks ? j.locks.local === true : false);
+          setCoverLan(j.gate ? j.gate.lan !== false : true);
+          setCoverLocal(j.gate ? j.gate.local !== false : true);
+          setCoverPublic(j.gate ? j.gate.public !== false : true);
+          setLoginEnter(j.loginEnter === true);
           setPubUser('');
           setPubPassword('');
         }
@@ -188,7 +196,17 @@ window.__ModuleLoader__.load({
         h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: pubRequireAuth, onChange: (e) => setPubRequireAuth(e.target.checked) }), '公网上锁'),
         h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: localLock, onChange: (e) => setLocalLock(e.target.checked) }), '本机上锁'),
         h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '本机上锁后，在这台手机上直接打开 DSH 也需要输入用户名和密码；请先确认凭据已记住。'),
-        h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock }, '保存访问锁') }, busy === '保存访问锁' ? '保存中…' : '保存访问锁')),
+        h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock, cover: { lan: coverLan, local: coverLocal, public: coverPublic }, loginEnter }, '保存访问锁') }, busy === '保存访问锁' ? '保存中…' : '保存访问锁')),
+
+        h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
+        h('div', { style: { fontSize: 15, fontWeight: 600 } }, '加载界面与进入方式'),
+        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '“替换加载界面”和“访问锁”分开设置。默认三个入口全部替换；未上锁的入口替换后只显示“进入”按钮，上锁的入口显示用户名密码登录。'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: coverLan, onChange: (e) => setCoverLan(e.target.checked) }), '替换局域网加载界面'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: coverLocal, onChange: (e) => setCoverLocal(e.target.checked) }), '替换本机加载界面'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: coverPublic, onChange: (e) => setCoverPublic(e.target.checked) }), '替换公网加载界面'),
+        h('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 } }, h('input', { type: 'checkbox', checked: loginEnter, onChange: (e) => setLoginEnter(e.target.checked) }), '登录即进入'),
+        h('div', { style: { color: C.secondary, fontSize: 11.5, lineHeight: 1.55 } }, '勾选后：登录成功不再停在“进入”按钮，直接加载 DSH；已登录设备刷新也直接进入。未勾选时停留在“进入”按钮，需要手动点击。'),
+        h('div', { style: row }, h('button', { style: btnPrimary, disabled: busy !== '', onClick: () => post('/dsh-lan/locks', { lan: lanLock, public: pubRequireAuth, local: localLock, cover: { lan: coverLan, local: coverLocal, public: coverPublic }, loginEnter }, '保存加载界面') }, busy === '保存加载界面' ? '保存中…' : '保存加载界面')),
 
         h('div', { style: { height: 1, background: C.border, margin: '4px 0' } }),
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '登录账户'),
