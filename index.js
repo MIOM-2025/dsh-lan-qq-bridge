@@ -47,7 +47,7 @@ const TOKEN_WHALE_PATH = (() => {
     const m = BOOT_GATE_JS.match(/var WHALE_SRC = "([^"]+)"/);
     if (!m) return '';
     const svg = Buffer.from(m[1].split(',')[1] || '', 'base64').toString('utf8');
-    const d = svg.match(/d="([^"]+)"/);
+    const d = svg.match(/\sd="([^"]+)"/);
     return d ? d[1] : '';
   } catch { return ''; }
 })();
