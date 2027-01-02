@@ -295,7 +295,14 @@ export function apply(ctx) {
   let publicHealthBusy = false;
   function publicUrlOf() {
     if (!state.public.url) return '';
-    return cfg.ignoreToken.public ? `${state.public.url}/` : `${state.public.url}/?token=${cfg.public.token}`;
+    let u;
+    try { u = new URL(state.public.url + '/'); } catch { return ''; }
+    if (cfg.ignoreToken.public) {
+      if (state.public.provider === 'serveo') u.searchParams.set('serveo-skip-browser-warning', 'true');
+    } else {
+      u.searchParams.set('token', cfg.public.token);
+    }
+    return u.toString();
   }
   async function checkPublicHealth() {
     if (publicHealthBusy || state.disposed || !cfg.public.enabled || state.public.starting || !publicUrlOf()) return;

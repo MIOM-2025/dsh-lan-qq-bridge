@@ -1,7 +1,7 @@
 {
   "name": "dsh-lan-qq-bridge",
   "displayName": "dsh-open-gateway",
-  "version": "1.9.7",
+  "version": "1.9.8",
   "private": true,
   "description": "DSH Open Gateway：本机/局域网/公网入口、登录门禁、多账户单设备、公网隧道与 QQ 官方机器人入口",
   "type": "module",
