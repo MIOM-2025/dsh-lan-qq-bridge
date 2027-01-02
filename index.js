@@ -41,6 +41,16 @@ const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CLOUDFLARED_BIN = path.join(PLUGIN_DIR, 'vendor', 'cloudflared-linux-arm64');
 const GATE_HTML = (() => { try { return fs.readFileSync(path.join(PLUGIN_DIR, 'gate.html'), 'utf8'); } catch (err) { return ''; } })();
 const BOOT_GATE_JS = (() => { try { return fs.readFileSync(path.join(PLUGIN_DIR, 'boot-gate.js'), 'utf8'); } catch (err) { return ''; } })();
+const TOKEN_GATE_HTML = (() => { try { return fs.readFileSync(path.join(PLUGIN_DIR, 'token-gate.html'), 'utf8'); } catch (err) { return ''; } })();
+const TOKEN_WHALE_PATH = (() => {
+  try {
+    const m = BOOT_GATE_JS.match(/var WHALE_SRC = "([^"]+)"/);
+    if (!m) return '';
+    const svg = Buffer.from(m[1].split(',')[1] || '', 'base64').toString('utf8');
+    const d = svg.match(/d="([^"]+)"/);
+    return d ? d[1] : '';
+  } catch { return ''; }
+})();
 
 function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
@@ -304,20 +314,54 @@ export function apply(ctx) {
     }
     return u.toString();
   }
+  function tokenTrustValue() {
+    return createHmac('sha256', String(cfg.access.proxySecret || 'dsh-open-gateway')).update('dsh-open-token-verified').digest('base64url');
+  }
+  function hasTokenCookie(req) {
+    try {
+      const needle = 'dsh-lan-token-ok=';
+      const raw = String(req.headers.cookie || '');
+      for (const part of raw.split(';')) {
+        const t = part.trim();
+        if (!t.startsWith(needle)) continue;
+        const got = Buffer.from(t.slice(needle.length));
+        const want = Buffer.from(tokenTrustValue());
+        return got.length === want.length && timingSafeEqual(got, want);
+      }
+    } catch {}
+    return false;
+  }
+  function tokenCookieHeader(remember, secure) {
+    return 'dsh-lan-token-ok=' + tokenTrustValue() + '; Path=/; HttpOnly; SameSite=Lax' + (remember ? '; Max-Age=2592000' : '') + (secure ? '; Secure' : '');
+  }
+  function tokenGatePage(publicMode) {
+    const locked = publicMode ? (cfg.public.requireAuth === true && cfg.gate.public !== false) : (cfg.access.lan === true && cfg.gate.lan !== false);
+    const covered = publicMode ? cfg.gate.public !== false : cfg.gate.lan !== false;
+    const label = (locked && covered) ? '登录' : '进入';
+    let html = TOKEN_GATE_HTML || '';
+    html = html.replace('__WHALE_PATH__', TOKEN_WHALE_PATH || '').replace('__FINAL_LABEL__', label);
+    return html;
+  }
+
+  function publicHealthUrl() {
+    if (!state.public.url) return '';
+    return state.public.url + '/' + (cfg.ignoreToken.public ? '' : '?token=' + cfg.public.token);
+  }
   async function checkPublicHealth() {
-    if (publicHealthBusy || state.disposed || !cfg.public.enabled || state.public.starting || !publicUrlOf()) return;
+    if (publicHealthBusy || state.disposed || !cfg.public.enabled || state.public.starting || !publicHealthUrl()) return;
     publicHealthBusy = true;
     try {
-      const r = await fetch(publicUrlOf(), { redirect: 'manual', signal: AbortSignal.timeout(12000), headers: { 'user-agent': 'dsh-lan-health' } });
+      const r = await fetch(publicHealthUrl(), { redirect: 'manual', signal: AbortSignal.timeout(45000), headers: { 'user-agent': 'dsh-lan-health' } });
       const text = await r.text().catch(() => '');
-      const dead = /This tunnel isn't connected|no localhost\.run tunnel connected/i.test(text);
-      if (dead || r.status === 404 || r.status >= 500) {
+      const missingGate = r.status === 200 && (!text.includes('dsh-gate-pre-css') || !text.includes('dsh-open-remember'));
+      const dead = /This tunnel isn't connected|no localhost\.run tunnel connected/i.test(text) || missingGate;
+      if (dead || r.status === 404 || r.status >= 500 || r.status === 302) {
         state.public.url = '';
         state.public.error = '当前公网地址未获取，正在重新加载…';
         await restartPublic();
       }
     } catch (err) {
-      if (cfg.public.enabled && publicUrlOf()) {
+      if (cfg.public.enabled && publicHealthUrl()) {
         state.public.url = '';
         state.public.error = '当前公网地址未获取，正在重新加载…';
         await restartPublic().catch(() => {});
@@ -988,6 +1032,9 @@ export function apply(ctx) {
 
     function ignoreTokenOn() { return publicMode ? cfg.ignoreToken.public === true : cfg.ignoreToken.lan === true; }
     function hasDshAuthCookie(req) { return /(?:^|;\s*)dsh-auth-/.test(String(req.headers.cookie || '')); }
+    function stripDshAuthCookie(cookie) {
+      return String(cookie || '').split(';').map((x) => x.trim()).filter((x) => x && !x.startsWith('dsh-auth-')).join('; ');
+    }
     function gateOf(rawUrl) {
       try {
         const u = new URL(rawUrl || '/', 'http://lan.invalid');
@@ -1046,6 +1093,24 @@ export function apply(ctx) {
       if (state.disposed) { res.writeHead(503); res.end(); return; }
       let proxyPath = '/';
       try { proxyPath = new URL(req.url || '/', 'http://lan.invalid').pathname; } catch {}
+      if (req.method === 'POST' && proxyPath === '/dsh-lan/token-unlock') {
+        (async () => {
+          try {
+            const body = await readJson(req);
+            const got = String(body && body.token || '').trim();
+            const want = String(cfg.token || '');
+            const ok = got.length > 0 && got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
+            if (!ok) { res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ ok: false, error: 'Token 不正确' })); return; }
+            const secure = publicMode && /^https:/i.test(String(state.public.url || ''));
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': tokenCookieHeader(body.remember === true, secure) });
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: false, error: String((err && err.message) || err) }));
+          }
+        })();
+        return;
+      }
       if (req.method === 'POST' && proxyPath === '/_dsh_gate_unlock') { handleGateUnlock(req, res).catch(() => { try { res.writeHead(500); res.end(); } catch {} }); return; }
       if (gateRequired() && !hasGateCookie(req) && !bootGatePath(proxyPath)) {
         res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -1053,10 +1118,21 @@ export function apply(ctx) {
         return;
       }
       const gate = gateOf(req.url);
-      if (!gate.ok) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Invalid token'); return; }
+      const tokenCookie = !ignoreTokenOn() && hasTokenCookie(req);
+      const tokenOk = ignoreTokenOn() || tokenCookie || (gate.hasToken && gate.ok);
+      if (!tokenOk) {
+        if (req.method === 'GET' && (proxyPath === '/' || proxyPath === '/index.html')) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(tokenGatePage(publicMode));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('Invalid token');
+        return;
+      }
       let reqUrl = req.url || '/';
       const dshAuthed = hasDshAuthCookie(req);
-      if (ignoreTokenOn()) {
+      if (ignoreTokenOn() || tokenCookie) {
         const u = new URL(reqUrl, 'http://lan.invalid');
         if (u.searchParams.has('token')) { u.searchParams.delete('token'); reqUrl = u.pathname + u.search; }
       } else if (gate.hasToken) {
@@ -1066,10 +1142,11 @@ export function apply(ctx) {
         reqUrl = u.pathname + u.search;
       }
       const headers = Object.assign({}, req.headers);
-      if (ignoreTokenOn() && !dshAuthed) {
+      if ((ignoreTokenOn() || tokenCookie) && !dshAuthed) {
         try {
           const cookie = await getDshAuthCookie();
-          headers.cookie = headers.cookie ? headers.cookie + '; ' + cookie : cookie;
+          const rest = stripDshAuthCookie(headers.cookie);
+          headers.cookie = rest ? rest + '; ' + cookie : cookie;
         } catch (err) {
           res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('DSH backend unavailable: ' + ((err && err.message) || err));
@@ -1125,10 +1202,12 @@ export function apply(ctx) {
         headers[PROXY_HEADER] = proxyHeaderValue();
         headers['x-dsh-open-entry'] = publicMode ? 'public' : 'lan';
         if (headers.origin) headers.origin = backendOrigin;
-        if (ignoreTokenOn() && !hasDshAuthCookie(req)) {
+        const tokenCookieUpgrade = !ignoreTokenOn() && hasTokenCookie(req);
+        if ((ignoreTokenOn() || tokenCookieUpgrade) && !hasDshAuthCookie(req)) {
           try {
             const cookie = await getDshAuthCookie();
-            headers.cookie = headers.cookie ? headers.cookie + '; ' + cookie : cookie;
+            const rest = stripDshAuthCookie(headers.cookie);
+            headers.cookie = rest ? rest + '; ' + cookie : cookie;
           } catch (err) { try { socket.destroy(); } catch {} return; }
         }
         const upstream = net.connect(targetPort, targetHost, () => {

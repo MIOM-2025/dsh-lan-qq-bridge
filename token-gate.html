@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>DSH · 验证 Token</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;background:#151517;color:#f9fafb;font-family:"Noto Sans CJK SC","Noto Sans SC",sans-serif}
+body{display:flex;align-items:center;justify-content:center;padding:24px}
+.tg{width:min(92vw,270px);display:flex;flex-direction:column;align-items:center;text-align:center}
+.mark{position:relative;width:92px;height:92px;display:flex;align-items:center;justify-content:center;color:#f9fafb}
+.mark svg{width:92px;height:92px;display:block;overflow:visible}
+.mark .q{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-family:"DejaVu Sans",sans-serif;font-size:54px;font-weight:700;line-height:1;color:#f9fafb;text-shadow:0 0 0 #151517}
+.title{margin-top:15px;color:#cfd3d6;font-size:13px;line-height:1.65;letter-spacing:.02em}
+.title b{display:block;color:#f9fafb;font-size:14px;font-weight:600;margin-bottom:3px}
+.fields{width:100%;height:0;overflow:hidden;pointer-events:none;transition:height .45s cubic-bezier(.16,1,.3,1)}
+.tg.expanded .fields{height:108px;pointer-events:auto}
+.field{position:relative;width:100%;margin-top:16px}
+.input{width:100%;height:40px;border-radius:21px;border:1px solid #f9fafb;background:transparent;color:#f9fafb;padding:0 42px 0 17px;font:inherit;font-size:12.5px;outline:none}
+.input::placeholder{color:#adb2b8}
+.eye{position:absolute;right:12px;top:50%;transform:translateY(-50%);width:26px;height:26px;border:0;background:transparent;padding:0;cursor:pointer;color:#adb2b8;display:flex;align-items:center;justify-content:center}
+.eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.eye .off{display:none}.eye.on .off{display:block}.eye.on .on{display:none}
+.opts{display:flex;justify-content:center;align-items:center;padding:11px 4px 0;font-size:11.5px;color:#cfd3d6}
+.opt{display:flex;align-items:center;gap:7px;cursor:pointer}
+.opt input{-webkit-appearance:none;appearance:none;width:15px;height:15px;margin:0;border:1px solid #f9fafb;border-radius:4px;background:transparent;position:relative;cursor:pointer}
+.opt input:checked{background:#f9fafb}
+.opt input:checked::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:1.5px solid #151517;border-top:0;border-left:0;transform:rotate(45deg)}
+.btn{width:132px;height:40px;border:0;border-radius:999px;background:#f9fafb;color:#0e1012;font:inherit;font-size:12.5px;font-weight:650;cursor:pointer;margin-top:32px;transition:width .32s cubic-bezier(.16,1,.3,1),opacity .18s ease,transform .12s ease}
+.tg.expanded .btn{width:270px}
+.btn:active{transform:scale(.985)}
+.btn:disabled{opacity:.55;cursor:default}
+.btn.done{width:132px}
+.labels{position:relative;display:inline-block;min-width:24px;height:18px;line-height:18px;vertical-align:middle}
+.labels span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap;transition:opacity .2s ease}
+.labels .l2{opacity:0}.btn.done .l1{opacity:0}.btn.done .l2{opacity:1}
+.err{height:20px;line-height:20px;margin-top:8px;color:#ff8a8a;font-size:11px;opacity:0;transition:opacity .18s ease}
+.err.show{opacity:1}
+@media (prefers-color-scheme:light){html,body{background:#fff;color:#0f1115}.mark,.mark .q{color:#0f1115}.title{color:#61666b}.title b{color:#0f1115}.input{border-color:#0f1115;color:#0f1115}.input::placeholder,.eye{color:#81858c}.opt{color:#61666b}.opt input{border-color:#0f1115}.opt input:checked{background:#0f1115}.opt input:checked::after{border-color:#fff}.btn{background:#0f1115;color:#fff}.err{color:#b42318}}
+</style></head>
+<body>
+<div class="tg" id="tg">
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 50 50" fill="none"><path d="__WHALE_PATH__" fill="none" stroke="currentColor" stroke-width="0.85" stroke-linejoin="round" stroke-linecap="round"/></svg>
+    <div class="q">?</div>
+  </div>
+  <div class="title"><b>为确保安全</b>请先验证 Token</div>
+  <div class="fields">
+    <div class="field"><input id="token" class="input" type="password" placeholder="Token" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="eye" class="eye" type="button" aria-label="显示 Token"><svg class="on" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/></svg><svg class="off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.2A10.7 10.7 0 0112 6c6 0 9.5 6 9.5 6-1 1.5-3.1 3.7-6 4.7M6.2 6.4C4 8 2.5 12 2.5 12s3.5 6 9.5 6c1.3 0 2.5-.3 3.6-.7"/></svg></button></div>
+    <div class="opts"><label class="opt"><input type="checkbox" id="remember"> 保留验证身份</label></div>
+  </div>
+  <div class="err" id="err" role="alert"></div>
+  <button class="btn" id="go" type="button"><span class="labels"><span class="l1">验证</span><span class="l2">__FINAL_LABEL__</span></span></button>
+</div>
+<script>
+(function(){
+  var root=document.getElementById('tg'), input=document.getElementById('token'), eye=document.getElementById('eye'), btn=document.getElementById('go'), remember=document.getElementById('remember'), err=document.getElementById('err');
+  var expanded=false, busy=false, done=false;
+  function expand(){ if(expanded) return; expanded=true; root.classList.add('expanded'); setTimeout(function(){ try{input.focus();}catch(e){} },160); }
+  function fail(msg){ err.textContent=msg; err.classList.add('show'); setTimeout(function(){err.classList.remove('show');},2600); }
+  eye.addEventListener('click',function(){ var show=input.type==='password'; input.type=show?'text':'password'; eye.classList.toggle('on',show); eye.setAttribute('aria-label',show?'隐藏 Token':'显示 Token'); input.focus(); });
+  btn.addEventListener('click',function(){
+    if(done||busy) return;
+    if(!expanded){ expand(); return; }
+    var value=input.value.trim(); if(!value){ fail('请输入 Token'); input.focus(); return; }
+    busy=true; btn.disabled=true; err.classList.remove('show');
+    fetch('/dsh-lan/token-unlock',{method:'POST',headers:{'content-type':'application/json','x-dsh-gate-json':'1'},body:JSON.stringify({token:value,remember:remember.checked}),credentials:'same-origin',cache:'no-store'})
+      .then(function(r){ return r.json().catch(function(){return {};}).then(function(j){ if(!r.ok||!j.ok) throw new Error(j.error||'Token 不正确'); return j; }); })
+      .then(function(){ done=true; busy=false; btn.classList.add('done'); root.classList.remove('expanded'); setTimeout(function(){ location.replace('/'); },650); })
+      .catch(function(e){ busy=false; btn.disabled=false; fail((e&&e.message)||'Token 不正确'); });
+  });
+  input.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); btn.click(); } });
+})();
+</script>
+</body></html>
